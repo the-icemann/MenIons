@@ -17,4 +17,5 @@ def test_sequences_and_triggers_exist(session):
     triggers = set(session.execute(text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")).scalars())
     assert triggers == {
         "receipts_append_only", "receipts_no_truncate", "order_events_append_only", "order_events_no_truncate",
+        "rider_events_append_only", "rider_events_no_truncate",
     }  # fmt: skip

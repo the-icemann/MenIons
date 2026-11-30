@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app import eta
 from app.bots.common import box, chat_link, local_phone, maps_link, receipt_link
+from app.clock import utcnow
 from app.config import get_settings
 from app.models import AdminAlert, Merchant, Order, Receipt, Rider
 from app.orders import SideEffect
@@ -73,11 +74,19 @@ def booking_link_message(order: Order) -> str:
 
 
 def _riders_to_offer(session: Session, merchant: Merchant) -> list[Rider]:
-    riders = list(
-        session.execute(
+    """Riders on shift who may take new jobs now (checked in when CHECKIN_MODE=strict, and not
+    in the last minutes of a rostered shift). A merchant's priority riders come first, when
+    they're on shift: with the rotation, they often aren't."""
+    from app import shifts
+
+    now = utcnow()
+    riders = [
+        r
+        for r in session.execute(
             select(Rider).where(Rider.active.is_(True), Rider.on_shift.is_(True)).order_by(Rider.id)
         ).scalars()
-    )
+        if shifts.can_get_offers(session, r, now)
+    ]
     first = set(priority_riders(merchant))
     return sorted(riders, key=lambda r: (r.id not in first, r.id))
 

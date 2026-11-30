@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app import privacy, receipts, webhooks
+from app import checkin, privacy, receipts, riders, webhooks
 from app.config import get_settings
 from app.db import get_session
 from app.payments import callbacks as payment_callbacks
@@ -29,6 +29,8 @@ def create_app() -> FastAPI:
     app.include_router(receipts.router)
     app.include_router(payment_callbacks.router)
     app.include_router(privacy.router)
+    app.include_router(checkin.router)
+    app.include_router(riders.router)
 
     @app.get("/healthz")
     def healthz(session: Session = Depends(get_session)):

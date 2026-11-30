@@ -33,7 +33,15 @@ personal data we hold, why, and for how long, as the Data Protection and Privacy
   <tr><th scope="col">Who</th><th scope="col">What</th><th scope="col">Why</th></tr>
   <tr><td>Shops</td><td>Shop name, owner's name, phone number, what you sell, pickup location and directions, your TIN if you give it, plan payments</td><td>To run your account, send riders to you, take plan payments and issue tax receipts</td></tr>
   <tr><td>Customers of a shop</td><td>Your name and phone number (given to us by the shop), the delivery location and directions you share, your delivery code</td><td>Only to deliver the parcel the shop sent you</td></tr>
-  <tr><td>Riders</td><td>Name, phone number, driving permit number, national ID number, number plate</td><td>To offer you jobs and to show riders are properly checked</td></tr>
+  <tr><td>Riders</td><td>Name, phone number, driving permit number, national ID number, number plate, where you live,
+      your guarantor's name and phone number, and the photos of your permit, ID, LC1 letter and face you send when you
+      apply</td><td>To check who you are before you ride for us, and to recover our bikes if one isn't returned</td></tr>
+  <tr><td>Riders' guarantors</td><td>Name and phone number, given to us by the rider</td><td>To confirm the rider's
+      identity, and to reach the rider if one of our bikes isn't returned</td></tr>
+  <tr><td>Riders on shift</td><td>When your shifts start and end, the jobs you take, the bike you ride, photos of the bike and
+      its battery level at each handover, and your phone's location <strong>each time you open a check-in link</strong>
+      (never in the background)</td><td>To run the roster, know who has which bike, show deliveries were made, and
+      check riders are where they say they are</td></tr>
   <tr><td>Everyone</td><td>The WhatsApp messages you send us, and photos of parcels at pickup and delivery</td><td>To run the service and settle disputes about a delivery</td></tr>
 </table>
 
@@ -43,6 +51,8 @@ personal data we hold, why, and for how long, as the Data Protection and Privacy
   <li>The shop sees the progress of its own deliveries.</li>
   <li>Service providers that carry the data for us: Meta (WhatsApp) and Kapso for messages, pawaPay and the
       mobile networks for payments, and our hosting provider. Some of them store data outside Uganda.</li>
+  <li>If one of our bikes isn't returned, we give the rider's details and last check-in location to Spiro (who make
+      and track the bikes) and to the police.</li>
   <li>The Uganda Revenue Authority receives the details on each tax receipt (EFRIS).</li>
 </ul>
 <p>We do not sell personal data or use it for advertising.</p>
@@ -51,6 +61,9 @@ personal data we hold, why, and for how long, as the Data Protection and Privacy
 <ul>
   <li>Customers' locations and directions, parcel photos and the raw WhatsApp messages are deleted
       <strong>{{ retention_days }} days</strong> after a delivery is finished.</li>
+  <li>Riders' exact check-in locations are kept <strong>{{ checkin_exact_days }} days</strong>, then rounded to about a
+      kilometre. Applications we turn down, with their photos, are deleted after {{ retention_days }} days.</li>
+  <li>Shift times, job records and bike handovers are kept as business records.</li>
   <li>Receipts are financial records. They cannot be changed or deleted and are kept for as long as tax law
       requires.</li>
   <li>Payment records are kept for the same reason.</li>

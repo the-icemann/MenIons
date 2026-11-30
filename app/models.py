@@ -20,6 +20,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -63,6 +64,12 @@ class Role(StrEnum):
     RIDER = "rider"
     CUSTOMER = "customer"
     UNKNOWN = "unknown"
+
+
+class ApplicationStatus(StrEnum):
+    SUBMITTED = "SUBMITTED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
 
 
 class PlanRequestStatus(StrEnum):
@@ -132,6 +139,11 @@ MEDIA_KINDS = ("pickup", "delivery")
 RECIPIENT_ROLES = ("merchant", "customer", "rider", "dispatcher")
 WEBHOOK_KINDS = ("message", "status", "payment", "unknown")
 REFUND_METHODS = ("pawapay", "manual")
+ROTATION_GROUPS = ("A", "B")
+SHIFT_KINDS = ("day", "evening", "extra")
+SHIFT_START_SOURCES = ("message", "button", "job", "admin")
+SHIFT_END_REASONS = ("button", "handover", "not_working", "idle", "day_end", "admin")
+BIKE_CHECK_KINDS = ("return", "receive")
 
 
 def _one_of(column: str, values) -> str:
@@ -178,6 +190,7 @@ class Merchant(Base):
 
 class Rider(Base):
     __tablename__ = "riders"
+    __table_args__ = (CheckConstraint(_one_of("rotation_group", ROTATION_GROUPS), name="rotation_group"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(Text)
@@ -192,6 +205,161 @@ class Rider(Base):
     documents_checked_by: Mapped[str | None] = mapped_column(Text)
     privacy_accepted_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
+    # The roster: the bike this rider shares and their rotation group. Group A rides the day
+    # shift in the first fortnight from ROTATION_START, group B the evening shift; they swap
+    # every fortnight. No group: not rostered (works ad-hoc shifts without a company bike).
+    bike_id: Mapped[int | None] = mapped_column(ForeignKey("bikes.id"), index=True)
+    rotation_group: Mapped[str | None] = mapped_column(String(1))
+    # The office excused this rider from the GPS check-in for this Kampala day (/checkin waive).
+    checkin_waived_on: Mapped[date | None] = mapped_column(Date)
+    # From the application: where they live, and who vouches for them.
+    home_area: Mapped[str | None] = mapped_column(Text)
+    guarantor_name: Mapped[str | None] = mapped_column(Text)
+    guarantor_phone: Mapped[str | None] = mapped_column(String(16))
+
+
+class Bike(Base):
+    __tablename__ = "bikes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(16), unique=True)  # e.g. EV-01
+    plate: Mapped[str | None] = mapped_column(String(16))
+    # Spiro's id for the bike, given to Spiro to locate or lock it.
+    spiro_id: Mapped[str | None] = mapped_column(String(40))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
+
+
+class RiderApplication(Base):
+    """Someone who applied on WhatsApp to ride with us. A Rider row is created only when an
+    admin approves it (/rider approve)."""
+
+    __tablename__ = "rider_applications"
+    __table_args__ = (
+        CheckConstraint(_one_of("status", ApplicationStatus), name="status"),
+        Index("uq_rider_applications_one_open", "phone", unique=True,
+              postgresql_where=text("status = 'SUBMITTED'")),  # fmt: skip
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    phone: Mapped[str] = mapped_column(String(16), index=True)
+    status: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(Text)
+    permit_number: Mapped[str | None] = mapped_column(String(32))
+    national_id: Mapped[str | None] = mapped_column(String(32))
+    plate: Mapped[str | None] = mapped_column(String(16))
+    home_area: Mapped[str | None] = mapped_column(Text)
+    guarantor_name: Mapped[str | None] = mapped_column(Text)
+    guarantor_phone: Mapped[str | None] = mapped_column(String(16))
+    # {"permit": path, "id": path, "selfie": path, "lc1": path}
+    photos: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    privacy_accepted_at: Mapped[datetime] = mapped_column(TZDateTime)
+    submitted_at: Mapped[datetime] = mapped_column(TZDateTime)
+    decided_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    decided_by: Mapped[str | None] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    # Opens the review page (/a/<id>?k=...) that admins get a link to.
+    review_token: Mapped[str] = mapped_column(String(64))
+    purged_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+
+
+class Shift(Base):
+    """One stretch of work by one rider. Open while ended_at is NULL; a rider has at most one
+    open shift. Rider.on_shift mirrors whether one is open."""
+
+    __tablename__ = "shifts"
+    __table_args__ = (
+        CheckConstraint(_one_of("kind", SHIFT_KINDS), name="kind"),
+        CheckConstraint(_one_of("start_source", SHIFT_START_SOURCES), name="start_source"),
+        CheckConstraint(f"end_reason IS NULL OR {_one_of('end_reason', SHIFT_END_REASONS)}", name="end_reason"),
+        CheckConstraint("(ended_at IS NULL) = (end_reason IS NULL)", name="ended_has_reason"),
+        Index("uq_shifts_one_open", "rider_id", unique=True, postgresql_where=text("ended_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rider_id: Mapped[int] = mapped_column(ForeignKey("riders.id"), index=True)
+    bike_id: Mapped[int | None] = mapped_column(ForeignKey("bikes.id"))
+    kind: Mapped[str] = mapped_column(String(8))  # day | evening (rostered) | extra
+    day: Mapped[date] = mapped_column(Date, index=True)  # Kampala date the shift started
+    scheduled_start: Mapped[datetime | None] = mapped_column(TZDateTime)
+    scheduled_end: Mapped[datetime | None] = mapped_column(TZDateTime)
+    started_at: Mapped[datetime] = mapped_column(TZDateTime)
+    start_source: Mapped[str] = mapped_column(String(16))
+    late_minutes: Mapped[int | None] = mapped_column(Integer)
+    last_activity_at: Mapped[datetime] = mapped_column(TZDateTime)
+    ended_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    end_reason: Mapped[str | None] = mapped_column(String(16))
+
+
+class CheckIn(Base):
+    """A GPS check-in: the rider opens a one-time link and the page reads the phone's GPS.
+    Exact coordinates are kept CHECKIN_EXACT_DAYS, then rounded (PR 2)."""
+
+    __tablename__ = "check_ins"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rider_id: Mapped[int] = mapped_column(ForeignKey("riders.id"), index=True)
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"), index=True)
+    purpose: Mapped[str] = mapped_column(String(16))  # shift_start (more kinds in PR 2)
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    requested_at: Mapped[datetime] = mapped_column(TZDateTime)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime)
+    reminded_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    done_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    accuracy_m: Mapped[float | None] = mapped_column(Float)
+
+
+class BikeCheck(Base):
+    """The state of a bike as one rider hands it back (return: photos and battery) or the
+    next one takes it (receive: fine, or a problem)."""
+
+    __tablename__ = "bike_checks"
+    __table_args__ = (
+        CheckConstraint(_one_of("kind", BIKE_CHECK_KINDS), name="kind"),
+        CheckConstraint("battery_pct IS NULL OR battery_pct BETWEEN 0 AND 100", name="battery_pct_range"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bike_id: Mapped[int] = mapped_column(ForeignKey("bikes.id"), index=True)
+    rider_id: Mapped[int] = mapped_column(ForeignKey("riders.id"), index=True)
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"))
+    kind: Mapped[str] = mapped_column(String(8))
+    at: Mapped[datetime] = mapped_column(TZDateTime)
+    battery_pct: Mapped[int | None] = mapped_column(Integer)
+    ok: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    note: Mapped[str | None] = mapped_column(Text)
+    # For a receive: the return check it follows, if any.
+    after_check_id: Mapped[int | None] = mapped_column(ForeignKey("bike_checks.id"))
+
+
+class BikePhoto(Base):
+    __tablename__ = "bike_photos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bike_check_id: Mapped[int] = mapped_column(ForeignKey("bike_checks.id"), index=True)
+    url: Mapped[str] = mapped_column(Text)
+    at: Mapped[datetime] = mapped_column(TZDateTime)
+
+
+class RiderEvent(Base):
+    """The activity trail: who did what, when, on which bike, shift and order. Append-only
+    (a database trigger). Holds ids and small facts only, never names, numbers or locations,
+    so nothing in it ever needs deleting."""
+
+    __tablename__ = "rider_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(TZDateTime, index=True)
+    kind: Mapped[str] = mapped_column(String(40), index=True)
+    rider_id: Mapped[int | None] = mapped_column(ForeignKey("riders.id"), index=True)
+    bike_id: Mapped[int | None] = mapped_column(ForeignKey("bikes.id"))
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"))
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"))
+    actor: Mapped[str] = mapped_column(String(16))  # rider | admin | system
+    actor_id: Mapped[str | None] = mapped_column(Text)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class Order(Base):

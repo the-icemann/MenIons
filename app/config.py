@@ -1,5 +1,6 @@
 """Settings, read only from environment variables (and a local .env file)."""
 
+from datetime import date
 from functools import lru_cache
 from typing import Literal
 
@@ -75,8 +76,37 @@ class Settings(BaseSettings):
     # Delivery photos, customers' pins and directions, and raw WhatsApp messages are deleted
     # this many days after an order closes. Receipts are kept: they are financial records.
     data_retention_days: int = 90
+    # Riders' exact check-in locations are kept this many days, then rounded to ~1 km.
+    checkin_exact_days: int = 14
     # Who people contact about their data. Shown in the privacy notice.
     privacy_contact: str = ""
+
+    # --- Rider shifts (Kampala hours) -----------------------------------------------------
+    # Working day 07:00-21:00 split at 14:00 into a day and an evening shift. Outside it are
+    # quiet hours: a rider's message doesn't start a shift (the "Go on shift" button still does).
+    shift_day_start_hour: int = 7
+    shift_change_hour: int = 14
+    shift_day_end_hour: int = 21
+    # The Monday the rotation starts: rotation group A rides the day shift for the first
+    # fortnight, group B the evening shift, then they swap every 14 days.
+    rotation_start: date = date(2026, 11, 30)
+    # A rostered rider's message starts their shift from this long before it.
+    shift_early_minutes: int = 30
+    # The latest a rostered rider may collect the bike and start, after the shift's start:
+    # 90 gives 08:30 for the day shift and 15:30 for the evening shift. Arriving after the start
+    # counts as late; after the deadline a message no longer gives them the bike, the office is
+    # told (no-show) and only an admin can still start it (/startshift).
+    shift_collect_minutes: int = 90
+    # A shift with no activity this long is closed, at the time of the last activity.
+    shift_idle_hours: float = 2
+    # No new job offers to a rostered rider this close to the end of their shift.
+    shift_last_offer_minutes: int = 30
+    # Spiro's number for reporting a stolen bike and having it located or locked. Shown in the
+    # "bike possibly missing" alert.
+    spiro_emergency_phone: str = ""
+    # soft: riders are asked to check in (GPS link) but get offers anyway.
+    # strict: no new offers until they've checked in (or an admin waived it for the day).
+    checkin_mode: Literal["soft", "strict"] = "soft"
 
     @property
     def admin_phone_list(self) -> list[str]:
@@ -118,6 +148,10 @@ class Settings(BaseSettings):
             problems.append("EFRIS_PROVIDER=fake is not allowed when ENV=production")
         if self.data_retention_days < 7:
             problems.append("DATA_RETENTION_DAYS must be at least 7")
+        if not 0 <= self.shift_day_start_hour < self.shift_change_hour < self.shift_day_end_hour <= 24:
+            problems.append("shift hours must satisfy SHIFT_DAY_START_HOUR < SHIFT_CHANGE_HOUR < SHIFT_DAY_END_HOUR")
+        if self.shift_idle_hours <= 0:
+            problems.append("SHIFT_IDLE_HOURS must be more than 0")
         if problems:
             raise ValueError("; ".join(problems))
         return self

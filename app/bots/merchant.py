@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import billing, orders, payments, plans
-from app.bots import effects
+from app.bots import apply, effects
 from app.bots.common import (
     STATUS_LABELS,
     box,
@@ -75,6 +75,9 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
     choice, text = choice_of(event), text_of(event)
     step = step_of(conversation, "onb:")
 
+    if not step and apply.wants_to_apply(session, event, conversation):
+        apply.handle(session, event, conversation)
+        return
     if choice == "onb:no":
         clear(conversation)
         out.text(phone, "No problem. Send *hi* any time you'd like to register your shop.")
@@ -91,8 +94,9 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
             phone,
             "Hi 👋 Men-Ions delivers parcels for shops in Kampala by boda, booked right here on WhatsApp.\n\n"
             "Would you like to register your shop?\n\n"
-            f"By registering you agree to how we handle your details: {privacy_link()}",
-            [("onb:start", "Agree & register"), ("onb:no", "Not now")],
+            f"By registering you agree to how we handle your details: {privacy_link()}\n\n"
+            "Looking for work as a rider? Tap *Ride with us*.",
+            [("onb:start", "Agree & register"), ("app:apply", "Ride with us"), ("onb:no", "Not now")],
         )
         return
 
