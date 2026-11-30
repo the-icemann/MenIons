@@ -477,6 +477,9 @@ def _custody(session, bike: Bike, now) -> str:
     rider = session.get(Rider, shift.rider_id)
     due = shifts.return_due(shift)
     if due is not None and now >= due:
+        busy = shifts.codes_in_progress(session, rider)
+        if busy and now < due + shifts.JOB_PAUSE_LIMIT:
+            return f"with {rider.name}, still delivering {', '.join(busy)} after the shift (due back 1 h after it)"
         deadline = shifts.return_deadline(session, shift)
         if now < deadline:
             return f"with {rider.name}, shift over, due back by {shifts.local_time(deadline)}"
@@ -536,11 +539,11 @@ def cmd_bike(session, admin, args, event):
         at = event.received_at
         shifts.record_return(session, rider, shift, at, [], battery, note="recorded by the office", actor="admin",
                              actor_id=admin)  # fmt: skip
-        rider_bot.bike_is_back(session, bike.id)
         if shift.ended_at is None:
             shifts.end_shift(session, rider, shift, at, "handover", actor="admin", actor_id=admin)
             box(session).text(rider.phone, f"✅ The office recorded {bike.code} as handed back. ⚪ You're off shift.",
                               optional=True)  # fmt: skip
+        rider_bot.bike_is_back(session, bike.id, returned_by=rider.id)
         return f"✅ {bike.code} recorded as back at the office (from {rider.name})."
     if action == "remove":
         bike = _bike(session, code)
@@ -697,7 +700,7 @@ def cmd_endshift(session, admin, args, event):
         return f"{rider.name} isn't on shift."
     shifts.end_shift(session, rider, shift, event.received_at, "admin", actor="admin", actor_id=admin)
     box(session).text(rider.phone, "⚪ The office ended your shift.", optional=True)
-    if shift is not None and shift.bike_id and not shifts.returned_since(session, shift):
+    if shift is not None and shift.bike_id and shifts.holder(session, shift.bike_id) is shift:
         bike = session.get(Bike, shift.bike_id)
         return (
             f"{rider.name}'s shift ended. {bike.code} isn't recorded as handed back: if it's at the office, "

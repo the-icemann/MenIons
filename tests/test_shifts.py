@@ -13,7 +13,7 @@ from app.clock import KAMPALA
 from app.config import get_settings
 from app.events import ButtonReply, MediaReceived, TextMessage
 from app.messaging import take_outbox
-from app.models import Bike, BikeCheck, CheckIn, OrderStatus, Rider, RiderEvent
+from app.models import Bike, BikeCheck, CheckIn, OrderStatus, Rider, RiderEvent, Shift
 from app.whatsapp.fake import FakeProvider
 from tests.conftest import advance, book, make_merchant, make_rider
 
@@ -606,7 +606,8 @@ def test_the_next_rider_is_warned_when_the_bike_was_never_handed_back(session):
     assert "hasn't been handed back by Musa K yet" in body(out, evening.phone)
     assert ("r:bike_ok", "✅ Bike is fine") not in buttons(out, evening.phone)
     assert "Okello P is starting their evening shift but EV-01 (UFA123B) is still with Musa K" in body(out, ADMIN)
-    assert "with Okello P since 14:00" in body(say(session, ADMIN, "/bikes", kla(f"{DAY1} 14:01")), ADMIN)
+    # The bike is still with Musa, not with Okello who is waiting for it.
+    assert "with Musa K, shift over" in body(say(session, ADMIN, "/bikes", kla(f"{DAY1} 14:01")), ADMIN)
 
 
 def test_spiro_id_is_kept_on_the_bike(session):
@@ -827,3 +828,66 @@ def test_coming_late_because_the_bike_was_out_isnt_refused(session):
     assert shift is not None and shift.bike_id == bike.id
     assert shift.late_minutes == 45  # counted from 15:45, when the bike was back
     assert ("r:bike_ok", "✅ Bike is fine") in buttons(out, okello.phone)
+
+
+# --- Second review: the waiting rider never holds the bike ------------------------------------------
+
+
+def test_the_office_recording_the_bike_back_credits_the_rider_who_had_it(session):
+    bike, musa, okello, order = _day_rider_still_out(session)
+    say(session, okello.phone, "here", kla(f"{DAY1} 14:00"))
+    advance(session, order, musa, S.DELIVERED, at=kla(f"{DAY1} 15:30"))
+    out = say(session, ADMIN, "/bike back EV-01 40", kla(f"{DAY1} 15:45"))
+    assert "recorded as back at the office (from Musa K)" in body(out, ADMIN)
+    ret = session.execute(select(BikeCheck).where(BikeCheck.kind == "return")).scalar_one()
+    assert ret.rider_id == musa.id
+    assert open_shift(session, okello) is not None  # Okello's shift carries on
+    assert "Last handed back by Musa K at 15:45, battery 40%" in body(out, okello.phone)
+
+
+def test_the_alerts_follow_the_rider_who_has_the_bike_not_the_one_waiting(session):
+    bike, musa, okello, order = _day_rider_still_out(session)
+    say(session, okello.phone, "here", kla(f"{DAY1} 14:00"))
+    take_outbox(session)
+    shifts.watch(session, kla(f"{DAY1} 14:15"))
+    out = take_outbox(session)
+    assert f"Finish {order.code}" in body(out, musa.phone) and "still delivering" in body(out, ADMIN)
+    assert "still delivering" in body(say(session, ADMIN, "/bikes", kla(f"{DAY1} 14:20")), ADMIN)
+    assert "NOT HANDED BACK" not in body(say(session, ADMIN, "/bikes", kla(f"{DAY1} 14:20")), ADMIN)
+    advance(session, order, musa, S.DELIVERED, at=kla(f"{DAY1} 14:40"))
+    shifts.watch(session, kla(f"{DAY1} 15:40"))
+    out = take_outbox(session)
+    assert "Musa K hasn't handed back EV-01 (UFA123B) yet (due back 15:40)" in body(out, ADMIN)
+    assert body(out, okello.phone) == ""
+
+
+def test_a_waiting_rider_goes_off_shift_without_handing_back_a_bike_they_never_had(session):
+    bike, musa, okello, order = _day_rider_still_out(session)
+    say(session, okello.phone, "here", kla(f"{DAY1} 14:00"))
+    out = tap(session, okello.phone, "r:off", kla(f"{DAY1} 17:00"))
+    assert "Send photos of the bike" not in body(out) and "You're off shift" in body(out)
+    assert session.execute(select(BikeCheck).where(BikeCheck.kind == "return")).first() is None
+    assert shifts.holder(session, bike.id).rider_id == musa.id
+
+
+def test_jobs_taken_after_the_shift_dont_extend_the_bike_deadline(session):
+    bike, musa, okello, order = _day_rider_still_out(session)
+    advance(session, order, musa, S.DELIVERED, at=kla(f"{DAY1} 14:30"))  # under way at 14:00: counts
+    shift = session.execute(select(Shift).where(Shift.rider_id == musa.id)).scalar_one()
+    assert shifts.return_deadline(session, shift) == kla(f"{DAY1} 15:30")
+    later = advance(session, book(session, make_merchant(session)), musa, S.ASSIGNED, at=kla(f"{DAY1} 15:00"))
+    advance(session, later, musa, S.DELIVERED, at=kla(f"{DAY1} 16:00"))  # taken after: doesn't count
+    assert shifts.return_deadline(session, shift) == kla(f"{DAY1} 15:30")
+
+
+def test_a_bike_closed_at_nine_without_a_return_doesn_t_remove_the_next_deadline(session):
+    bike = make_bike(session)
+    evening = rostered(session, bike, "B", name="Okello P")
+    morning = rostered(session, bike, "A")
+    say(session, evening.phone, "hi", kla(f"{DAY1} 14:00"))
+    say(session, evening.phone, "done", kla(f"{DAY1} 20:50"))
+    shifts.watch(session, kla(f"{DAY1} 21:01"))  # closed at 20:50, never recorded as handed back
+    take_outbox(session)
+    shifts.watch(session, kla("2026-12-02 08:30"))
+    assert "No-show: Musa K" in body(take_outbox(session), ADMIN)
+    assert morning.on_shift is False

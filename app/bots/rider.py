@@ -228,7 +228,7 @@ def _code_step(session: Session, event: InboundEvent, conversation: Conversation
 
 def _nearest_ready(session: Session, after: Order) -> Order | None:
     """The waiting job whose pickup is nearest to where `after` was delivered."""
-    ready = session.execute(select(Order).where(Order.status == S.READY).order_by(Order.id).limit(30)).scalars().all()
+    ready = session.execute(select(Order).where(Order.status == S.READY).order_by(Order.id).limit(500)).scalars().all()
 
     def distance(order: Order) -> float:
         shop = session.get(Merchant, order.merchant_id)
@@ -273,9 +273,10 @@ def _after_delivery(session: Session, rider: Rider, order: Order, at, *, failed:
         out.text(rider.phone, "No jobs waiting right now. We'll message you when one comes in.")
         return
     shop = session.get(Merchant, nxt.merchant_id)
+    located = None not in (order.drop_lat, order.drop_lng, shop.pickup_lat, shop.pickup_lng)
     out.buttons(
         rider.phone,
-        f"➡️ Next job nearby: {nxt.code}\nPick up: {shop.shop_name}, {shop.pickup_text or ''}\n"
+        f"➡️ Next job{' nearby' if located else ''}: {nxt.code}\nPick up: {shop.shop_name}, {shop.pickup_text or ''}\n"
         f"Deliver: {nxt.drop_text or maps_link(nxt.drop_lat, nxt.drop_lng)}\nPackage: {nxt.package}",
         [(f"acc:{nxt.id}", "Accept job")],
     )
@@ -429,18 +430,18 @@ def _battery(session: Session, event: InboundEvent, conversation: Conversation, 
         return
     photos = list(ctx(conversation).get("photos", []))
     shifts.record_return(session, rider, shift, at, photos, int(raw))
-    bike_is_back(session, shift.bike_id)
     if shift.ended_at is None:
         shifts.end_shift(session, rider, shift, at, "handover")
+    bike_is_back(session, shift.bike_id, returned_by=rider.id)
     bike = shifts.bike_label(session, shift.bike_id)
     shifts.notify_admins(session, f"🔋 {bike} handed back by {rider.name} at {shifts.local_time(at)}: "
                                   f"battery {raw}%, {len(photos)} photos.")  # fmt: skip
     show_menu(session, conversation, rider, f"✅ {bike} handed back. ⚪ You're off shift. Thank you!")
 
 
-def bike_is_back(session: Session, bike_id: int) -> None:
+def bike_is_back(session: Session, bike_id: int, returned_by: int | None = None) -> None:
     """A bike was handed back: the rider waiting for it checks it over, then gets job offers."""
-    for shift in shifts.riders_waiting_for(session, bike_id):
+    for shift in shifts.riders_waiting_for(session, bike_id, besides=returned_by):
         waiting = session.get(Rider, shift.rider_id)
         box(session).buttons(
             waiting.phone,
