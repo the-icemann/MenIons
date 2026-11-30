@@ -184,6 +184,11 @@ def bike_out_at_start(session: Session, slot: Slot, rider: Rider) -> tuple[bool,
     ).scalar()
     if back is not None and back <= slot.start:
         return False, None
+    if back is None and previous.ended_at is not None and previous.ended_at < slot.start:
+        # Closed before this slot (say at 21:00) and never recorded as handed back: most likely
+        # at the office and nobody sent /bike back. The bike alerts deal with it if it isn't;
+        # the usual deadline applies.
+        return False, None
     return True, back
 
 
@@ -490,12 +495,12 @@ def can_get_offers(session: Session, rider: Rider, at: datetime) -> bool:
     return not near_shift_end(shift, at)
 
 
-def riders_waiting_for(session: Session, bike_id: int) -> list[Shift]:
+def riders_waiting_for(session: Session, bike_id: int, *, besides: int | None = None) -> list[Shift]:
     """Open shifts on hold for this bike: started while someone else had it, not yet checked over."""
     shifts_ = session.execute(
         select(Shift).where(Shift.bike_id == bike_id, Shift.ended_at.is_(None)).order_by(Shift.started_at)
     ).scalars()
-    return [s for s in shifts_ if waiting_for_bike(session, s)]
+    return [s for s in shifts_ if s.rider_id != besides and waiting_for_bike(session, s)]
 
 
 # --- Bikes ------------------------------------------------------------------------------------
@@ -533,7 +538,7 @@ def unreturned_shift(session: Session, rider: Rider, at: datetime) -> Shift | No
                    Shift.ended_at >= at - timedelta(hours=12))
             .order_by(Shift.ended_at.desc())
         ).scalars().first()  # fmt: skip
-    if shift is None or not shift.bike_id or returned_since(session, shift):
+    if shift is None or not shift.bike_id or returned_since(session, shift) or never_got_bike(session, shift):
         return None
     return shift
 
@@ -609,10 +614,18 @@ def holder(session: Session, bike_id: int, *, before: Shift | None = None) -> Sh
         q = q.where(Shift.id != before.id, Shift.started_at <= before.started_at)
     recent = session.execute(q.order_by(Shift.started_at.desc(), Shift.id.desc()).limit(10)).scalars()
     for shift in recent:
-        if shift.end_reason == "not_working":
+        if shift.end_reason == "not_working" or never_got_bike(session, shift):
             continue
         return None if returned_since(session, shift) else shift
     return None
+
+
+def never_got_bike(session: Session, shift: Shift) -> bool:
+    """A shift that started while its bike was still with someone else, and whose rider hasn't
+    checked the bike over since: they never had it, so they can't be holding it."""
+    if not shift.bike_id or received(session, shift):
+        return False
+    return _logged(session, "bike_wait", session.get(Rider, shift.rider_id), str(shift.id))
 
 
 def return_due(shift: Shift) -> datetime | None:
@@ -628,7 +641,13 @@ def return_due(shift: Shift) -> datetime | None:
 
 
 def _finished_after(session: Session, rider: Rider, since: datetime) -> datetime | None:
-    """When the rider last finished a delivery (delivered, or failed and bringing it back) after `since`."""
+    """When the rider finished (delivered, or failed and bringing back) the last of the jobs
+    they already had when `since` came: jobs taken later don't extend anything."""
+    under_way = select(OrderEvent.order_id).where(
+        OrderEvent.kind == EventKind.TRANSITION,
+        OrderEvent.to_status == OrderStatus.ASSIGNED,
+        OrderEvent.at < since,
+    )
     return session.execute(
         select(func.max(OrderEvent.at)).where(
             OrderEvent.kind == EventKind.TRANSITION,
@@ -636,6 +655,7 @@ def _finished_after(session: Session, rider: Rider, since: datetime) -> datetime
             OrderEvent.actor_id == str(rider.id),
             OrderEvent.to_status.in_((OrderStatus.DELIVERED, OrderStatus.FAILED)),
             OrderEvent.at >= since,
+            OrderEvent.order_id.in_(under_way),
         )
     ).scalar()
 
@@ -649,7 +669,9 @@ def return_deadline(session: Session, shift: Shift) -> datetime | None:
         return None
     deadline = due + RETURN_NUDGE_AFTER
     finished = _finished_after(session, session.get(Rider, shift.rider_id), due)
-    return max(deadline, finished + RETURN_LEEWAY) if finished is not None else deadline
+    if finished is None:
+        return deadline
+    return min(max(deadline, finished + RETURN_LEEWAY), due + JOB_PAUSE_LIMIT + RETURN_LEEWAY)
 
 
 def held_by_other(session: Session, shift: Shift) -> Shift | None:
@@ -705,7 +727,7 @@ def missing_report(session: Session, shift: Shift, now: datetime) -> str:
     return "\n".join(lines)
 
 
-def _codes_in_progress(session: Session, rider: Rider) -> list[str]:
+def codes_in_progress(session: Session, rider: Rider) -> list[str]:
     return list(
         session.execute(select(Order.code).where(Order.rider_id == rider.id, Order.status.in_(IN_PROGRESS))).scalars()
     )
@@ -726,7 +748,7 @@ def _watch_bikes(session: Session, now: datetime) -> None:
             continue
         rider = session.get(Rider, shift.rider_id)
         key, label = str(shift.id), bike_label(session, bike.id)
-        busy = _codes_in_progress(session, rider)
+        busy = codes_in_progress(session, rider)
         if busy and now < due + JOB_PAUSE_LIMIT:
             if not _logged(session, "return_leeway", rider, key):
                 codes = ", ".join(busy)
