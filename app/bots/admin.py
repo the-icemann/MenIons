@@ -183,14 +183,18 @@ def cmd_approve(session, admin, args, event):
         session,
         conversation,
         merchant,
-        f"🎉 Payment received! Your *{plan.name}* plan is active: {plan.drops} drops until {when(merchant.plan_ends)}.{follows}",
+        f"🎉 Payment received! {plans.start_message(approval.start)}{follows}",
         now=event.received_at,
     )
+    if approval.start.queued:
+        plan_note = f"renewal of {plan.name} starts {when(approval.start.starts)}"
+    else:
+        plan_note = f"now on {plan.name}"
     if approval.receipt:
-        return f"✅ Approved {request.momo_reference}: {merchant.shop_name} now on {plan.name}. Receipt {approval.receipt.number} sent."
+        return f"✅ Approved {request.momo_reference}: {merchant.shop_name} {plan_note}. Receipt {approval.receipt.number} sent."
     billing.ask_admins_for_fdn(session, approval.fiscal)
     return (
-        f"✅ Approved {request.momo_reference}: {merchant.shop_name} now on {plan.name}.\n"
+        f"✅ Approved {request.momo_reference}: {merchant.shop_name} {plan_note}.\n"
         f"EFRIS still owed (within 24 hours): /fdn {request.momo_reference} <FDN> <code>"
     )
 

@@ -228,6 +228,23 @@ def _payment_instructions(request: PlanRequest) -> str:
     )
 
 
+def _start_note(merchant: Merchant, plan_key: str, at: datetime) -> str:
+    """When the plan being bought would start, and what happens to the current one."""
+    left = merchant.drops_left or 0
+    if not plans.plan_active(merchant, at) or left <= 0:
+        return "your plan starts straight away."
+    current = plans.get_plan(merchant.plan)
+    if merchant.plan == plan_key:
+        return (
+            f"it starts when your current {current.name} ends on {when(merchant.plan_ends)}, or sooner if you use "
+            f"up your {left} drops. Nothing is lost."
+        )
+    return (
+        f"it starts straight away and replaces your {current.name}: its {left} unused drops will expire. "
+        f"To keep them, renew {current.name} instead."
+    )
+
+
 def _ask_to_pay(session: Session, conversation: Conversation, merchant: Merchant, request: PlanRequest) -> None:
     plan = plans.get_plan(request.plan)
     go(conversation, "plan:pay", request_id=request.id)
@@ -235,7 +252,7 @@ def _ask_to_pay(session: Session, conversation: Conversation, merchant: Merchant
         conversation.phone,
         f"*{plan.name}*: {ugx(plan.price_ugx)} for {plan.drops} drops.\n\n"
         f"We'll send a payment request to *{local_phone(merchant.phone)}* (MTN or Airtel). "
-        "Approve it with your Mobile Money PIN and your plan starts straight away.",
+        f"Approve it with your Mobile Money PIN and {_start_note(merchant, plan.key, request.created_at or _now(conversation))}",
         [(f"pay:{request.id}", "Pay from this phone"), (f"paynum:{request.id}", "Another number"),
          ("plan:change", "Change plan")],
     )  # fmt: skip
@@ -320,6 +337,15 @@ def handle_plan_step(session: Session, event: InboundEvent, conversation: Conver
             return True
         if key not in plans.CATALOGUE:
             return False
+        if merchant.queued_request_id is not None:
+            queued = session.get(PlanRequest, merchant.queued_request_id)
+            out.buttons(
+                phone,
+                f"You've already renewed: your next *{plans.get_plan(queued.plan).name}* starts when the current plan "
+                f"ends on {when(merchant.plan_ends)}, or sooner if you use up your drops.",
+                [("m:menu", "Menu")],
+            )
+            return True
         request = plans.create_plan_request(session, merchant, key, at=event.received_at)
         if auto:
             _supersede_unpaid(session, merchant, request, event.received_at)
@@ -470,8 +496,11 @@ def show_menu(
     session: Session, conversation: Conversation, merchant: Merchant, intro: str = "", now: datetime | None = None
 ) -> None:
     clear(conversation)
-    has_drop = plans.has_drop(merchant, now or _now(conversation))
+    at = now or _now(conversation)
+    has_drop = plans.has_drop(merchant, at)
     drops = f"{merchant.drops_left} drops left" if has_drop else "no drops available"
+    if merchant.bonus_drops_left and merchant.bonus_drops_until and at < merchant.bonus_drops_until:
+        drops += f" + {merchant.bonus_drops_left} 🎁"
     rows = [
         {"id": "m:book", "title": "Book a delivery", "description": "Send a parcel to a customer"},
         {"id": "m:orders", "title": "My orders", "description": "Where are my parcels?"},
@@ -495,7 +524,12 @@ def _start_booking(session: Session, conversation: Conversation, merchant: Merch
         refusal = "merchant_not_active"
     if refusal:
         buttons = [("m:buy", "Buy a plan")] if refusal != "merchant_not_active" else [("m:menu", "Menu")]
-        box(session).buttons(conversation.phone, REFUSALS[refusal] + " Buy a plan to keep booking.", buttons)
+        text = REFUSALS[refusal] + " Buy a plan to keep booking."
+        if merchant.bonus_drops_left and merchant.bonus_drops_until and _now(conversation) < merchant.bonus_drops_until:
+            nxt = plans.next_bonus_day(merchant, _now(conversation))
+            if nxt is not None:
+                text += f"\n\n🎁 You still have {merchant.bonus_drops_left} free thank-you drops: use them on {nxt:%A %d %b}."
+        box(session).buttons(conversation.phone, text, buttons)
         return
     go(conversation, "book:name")
     how = (
@@ -551,13 +585,17 @@ def _ask_package(session: Session, conversation: Conversation, name: str, custom
     )
 
 
-def _booking_summary(c: dict, merchant: Merchant) -> str:
+def _booking_summary(c: dict, merchant: Merchant, at: datetime | None = None) -> str:
+    if at is not None and plans.bonus_available(merchant, at):
+        uses = f"This uses 1 of your {merchant.bonus_drops_left} free thank-you drops 🎁"
+    else:
+        uses = f"This uses 1 of your {merchant.drops_left} drops."
     return (
         "Please check this booking:\n"
         f"Customer: {c['name']}, {local_phone(c['phone'])}\n"
         f"Package: {c['package']}\n"
         f"Notes: {c.get('notes') or 'none'}\n\n"
-        f"This uses 1 of your {merchant.drops_left} drops."
+        f"{uses}"
     )
 
 
@@ -616,7 +654,7 @@ def _booking_step(
             out.buttons(phone, "Type a note, or tap *No notes*.", [("notes:none", "No notes")])
             return
         go(conversation, "book:confirm", notes=notes)
-        out.buttons(phone, _booking_summary(ctx(conversation), merchant),
+        out.buttons(phone, _booking_summary(ctx(conversation), merchant, _now(conversation)),
                     [("book:yes", "Confirm"), ("book:redo", "Start again"), ("m:menu", "Cancel")])  # fmt: skip
     elif step == "book:confirm":
         if choice == "book:redo":
@@ -722,6 +760,15 @@ def _plan_status(session: Session, conversation: Conversation, merchant: Merchan
             text = f"*{plan.name}*: {merchant.drops_left} of {plan.drops} drops left, until {when(merchant.plan_ends)}."
         else:
             text = f"Your *{plan.name}* plan ended on {when(merchant.plan_ends)}."
+        if merchant.bonus_drops_left and merchant.bonus_drops_until and now < merchant.bonus_drops_until:
+            days = " / ".join(f"{d:%a %d %b}" for d in plans.bonus_dates(merchant.plan_starts))
+            text += (
+                f"\n🎁 {merchant.bonus_drops_left} free thank-you drops for {days}: "
+                f"{plans.bonus_usable_now(merchant, now)} usable now."
+            )
+        if merchant.queued_request_id is not None:
+            queued = session.get(PlanRequest, merchant.queued_request_id)
+            text += f"\n🔄 Renewed: your next {plans.get_plan(queued.plan).name} is paid and starts after this one."
     box(session).buttons(conversation.phone, text, [("m:buy", "Buy or renew plan"), ("m:menu", "Menu")])
 
 
@@ -769,6 +816,9 @@ HELP = (
 def handle_merchant(session: Session, event: InboundEvent, conversation: Conversation) -> None:
     merchant = _merchant(session, conversation.phone)
     choice = choice_of(event)
+    started = plans.roll_over(session, merchant, event.received_at)
+    if started is not None:
+        box(session).text(conversation.phone, "🔄 " + plans.start_message(started))
 
     if is_reset(event) or choice == "m:menu":
         show_menu(session, conversation, merchant)

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import calendar
+import math
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -82,17 +83,202 @@ def plan_end(plan: Plan, at: datetime) -> datetime:
     return end.astimezone(UTC)
 
 
+# --- Thank-you drops (the give-back) ---------------------------------------------------------
+# When a Monthly plan is renewed as Monthly (early, or within RENEWAL_GRACE of it ending), part
+# of the old month's unused drops come back free on the Tuesday, Thursday and Friday of the new
+# month's first week. Unused drops never carry over any other way, and thank-you drops never
+# roll over again.
+#
+# The amount: with U unused drops, R(U) = GIVEBACK_MAX * (1 - e^(-U / GIVEBACK_TAU)), rounded
+# down. It solves dR/dU = (GIVEBACK_MAX - R) / GIVEBACK_TAU, R(0) = 0: each extra unused drop earns
+# less than the one before, R(U) <= U always, and it never reaches GIVEBACK_MAX. Since U <= 53,
+# the most anyone gets is 18.
+#
+# The first 7 days of the new plan (Kampala calendar days, from the day it starts) always hold
+# exactly one of each BONUS_WEEKDAYS. The give-back opens on those days in order, front-loaded,
+# at most GIVEBACK_DAILY_CAP a day (giveback_schedule). Drops not used on their day carry to the
+# next bonus day, and all expire at the end of the last one. On a bonus day they are used before
+# the paid drops.
+
+GIVEBACK_MAX = 32  # the ceiling the curve approaches (never reached)
+GIVEBACK_TAU = 60  # how fast the give-back saturates: bigger is stingier
+GIVEBACK_DAILY_CAP = 11
+GIVEBACK_WEEK_DAYS = 7  # the bonus days fall in this many days from the new plan's start
+BONUS_WEEKDAYS = (1, 3, 4)  # Tuesday, Thursday, Friday (Monday = 0)
+RENEWAL_GRACE = timedelta(days=3)
+
+
+def thank_you_drops(unused: int) -> int:
+    """How many of last month's unused drops come back, free, on renewing Monthly."""
+    unused = max(0, min(int(unused), CATALOGUE["monthly"].drops))
+    return math.floor(GIVEBACK_MAX * (1 - math.exp(-unused / GIVEBACK_TAU)))
+
+
+def giveback_schedule(bonus: int) -> list[int]:
+    """How many of `bonus` drops open up on each bonus day: front-loaded, capped a day."""
+    days = len(BONUS_WEEKDAYS)
+    plan, remaining = [], bonus
+    for day in range(days):
+        today = min(GIVEBACK_DAILY_CAP, math.ceil(remaining / (days - day)))
+        plan.append(today)
+        remaining -= today
+    return plan
+
+
+def bonus_dates(start: datetime) -> list[date]:
+    """The Tuesday, Thursday and Friday in the first week of a plan starting at `start`, in order."""
+    first = start.astimezone(KAMPALA).date()
+    week = (first + timedelta(days=i) for i in range(GIVEBACK_WEEK_DAYS))
+    return [d for d in week if d.weekday() in BONUS_WEEKDAYS]
+
+
+def _midnight_after(day: date) -> datetime:
+    return datetime.combine(day + timedelta(days=1), time.min, tzinfo=KAMPALA).astimezone(UTC)
+
+
+def bonus_usable_now(merchant: Merchant, at: datetime) -> int:
+    """How many thank-you drops can be used right now: on a bonus day, what has opened up so
+    far (carrying over earlier bonus days), less what has been used. Otherwise none."""
+    left = merchant.bonus_drops_left or 0
+    if left <= 0 or merchant.plan_starts is None or merchant.bonus_drops_until is None:
+        return 0
+    if not merchant.plan_starts <= at < merchant.bonus_drops_until:
+        return 0
+    dates = bonus_dates(merchant.plan_starts)
+    today = at.astimezone(KAMPALA).date()
+    if today not in dates:
+        return 0
+    given = merchant.bonus_drops_given or 0
+    opened = sum(giveback_schedule(given)[: dates.index(today) + 1])
+    return max(0, min(left, opened - (given - left)))
+
+
+def next_bonus_day(merchant: Merchant, at: datetime) -> date | None:
+    """The next bonus day (today counts) while thank-you drops remain."""
+    if not merchant.bonus_drops_left or merchant.plan_starts is None or merchant.bonus_drops_until is None:
+        return None
+    today = at.astimezone(KAMPALA).date()
+    return next((d for d in bonus_dates(merchant.plan_starts) if d >= today and at < merchant.bonus_drops_until), None)
+
+
+def giveback_text(bonus: int, start: datetime) -> str:
+    days = ", ".join(f"{d:%a %d %b}: {n}" for d, n in zip(bonus_dates(start), giveback_schedule(bonus), strict=True))
+    return (
+        f"{bonus} of last month's unused drops are yours free on the Tuesday, Thursday and Friday of your new "
+        f"month's first week ({days}). Any you don't use carry to the next of those days, then expire."
+    )
+
+
+def bonus_available(merchant: Merchant, at: datetime) -> bool:
+    """Can a thank-you drop be used now?"""
+    return bonus_usable_now(merchant, at) > 0
+
+
+# --- Starting plans --------------------------------------------------------------------------
+
+
 def activate_plan(merchant: Merchant, plan_key: str, at: datetime) -> None:
-    """Start a plan now. It replaces any current plan; unused drops expire."""
+    """Start a plan now. It replaces any current plan; unused drops (and thank-you drops) expire."""
     plan = get_plan(plan_key)
     merchant.plan = plan.key
     merchant.plan_starts = at
     merchant.plan_ends = plan_end(plan, at)
     merchant.drops_left = plan.drops
+    merchant.bonus_drops_left, merchant.bonus_drops_given, merchant.bonus_drops_until = 0, 0, None
+
+
+def plan_active(merchant: Merchant, at: datetime) -> bool:
+    return (
+        merchant.plan is not None
+        and merchant.plan_starts is not None
+        and merchant.plan_ends is not None
+        and merchant.plan_starts <= at < merchant.plan_ends
+    )
+
+
+@dataclass(frozen=True)
+class PlanStart:
+    """What a payment (or a rollover) did to the merchant's plan."""
+
+    plan: Plan
+    queued: bool  # True: it starts when the current plan ends
+    starts: datetime
+    ends: datetime
+    bonus: int  # thank-you drops given
+
+
+def _renew_monthly(merchant: Merchant, new_plan: str) -> bool:
+    return merchant.plan == "monthly" and new_plan == "monthly"
+
+
+def _start(merchant: Merchant, plan_key: str, start: datetime, *, thank_you: bool) -> PlanStart:
+    unused = merchant.drops_left or 0
+    bonus = thank_you_drops(unused) if thank_you and _renew_monthly(merchant, plan_key) else 0
+    activate_plan(merchant, plan_key, start)
+    if bonus:
+        merchant.bonus_drops_left = merchant.bonus_drops_given = bonus
+        merchant.bonus_drops_until = _midnight_after(bonus_dates(start)[-1])
+    return PlanStart(get_plan(plan_key), False, start, merchant.plan_ends, bonus)
+
+
+def start_or_queue(merchant: Merchant, request: PlanRequest, at: datetime) -> PlanStart:
+    """The plan a payment bought. Renewing the same plan while it's still running, with drops
+    left, queues the new one to start when the current one ends or its drops run out (nothing
+    is lost, nothing carries over). Anything else starts now and replaces the current plan."""
+    plan = get_plan(request.plan)
+    if (
+        plan_active(merchant, at) and merchant.plan == plan.key and merchant.queued_request_id is None
+        and (merchant.drops_left or 0) > 0
+    ):  # fmt: skip
+        merchant.queued_request_id = request.id
+        request.starts_at = merchant.plan_ends
+        return PlanStart(plan, True, merchant.plan_ends, plan_end(plan, merchant.plan_ends), 0)
+    lapsed_in_grace = (
+        not plan_active(merchant, at)
+        and merchant.plan_ends is not None
+        and merchant.plan_ends <= at <= merchant.plan_ends + RENEWAL_GRACE
+    )
+    request.starts_at = at
+    return _start(merchant, plan.key, at, thank_you=lapsed_in_grace)
+
+
+def start_message(start: PlanStart) -> str:
+    """What the merchant is told about the plan they just paid for (or that just began)."""
+    from app.bots.common import when  # bots import this module
+
+    if start.queued:
+        return (
+            f"Your next *{start.plan.name}* plan ({start.plan.drops} drops) starts when the current one ends on "
+            f"{when(start.starts)}, or sooner if you use up your current drops. Nothing is lost."
+        )
+    text = f"Your *{start.plan.name}* plan is active: {start.plan.drops} drops until {when(start.ends)}."
+    if start.bonus:
+        text += f"\n\n🎁 Thank you for renewing! {giveback_text(start.bonus, start.starts)}"
+    return text
+
+
+def roll_over(session: Session, merchant: Merchant, now: datetime) -> PlanStart | None:
+    """Start the queued renewal once the current plan has ended, or as soon as its drops run
+    out (nobody waits days with no drops). After an end, the new period runs on from the old
+    end, so a late check loses the merchant nothing; after running out, it starts now."""
+    if merchant.queued_request_id is None or merchant.plan_ends is None:
+        return None
+    ran_out = (merchant.drops_left or 0) <= 0
+    if now < merchant.plan_ends and not ran_out:
+        return None
+    request = session.get(PlanRequest, merchant.queued_request_id)
+    merchant.queued_request_id = None
+    if request is None or request.status != PlanRequestStatus.APPROVED:
+        return None  # refunded while it waited
+    start = merchant.plan_ends if now >= merchant.plan_ends else now
+    request.starts_at = start
+    return _start(merchant, request.plan, start, thank_you=True)
 
 
 def drop_refusal(merchant: Merchant, at: datetime) -> str | None:
     """Why this merchant can't use a drop right now, or None if they can."""
+    if bonus_available(merchant, at):
+        return None
     if merchant.plan is None or merchant.plan_starts is None or merchant.plan_ends is None:
         return "no_plan"
     if not (merchant.plan_starts <= at < merchant.plan_ends):
@@ -106,14 +292,21 @@ def has_drop(merchant: Merchant, at: datetime) -> bool:
     return drop_refusal(merchant, at) is None
 
 
-def use_drop(merchant: Merchant, order: Order) -> bool:
-    """Take one drop for this order. Called only by the order state machine, with the
-    merchant row locked. Does nothing if the order already holds a drop."""
+def use_drop(merchant: Merchant, order: Order, at: datetime | None = None) -> bool:
+    """Take one drop for this order: a thank-you drop if one is open now, else a plan drop.
+    Called only by the order state machine, with the merchant row locked. Does nothing if the
+    order already holds a drop."""
     if order.drop_used:
         return False
-    if not merchant.drops_left or merchant.drops_left <= 0:
+    at = at or order.created_at
+    if at is not None and bonus_available(merchant, at):
+        merchant.bonus_drops_left -= 1
+        order.drop_kind = "bonus"
+    elif merchant.drops_left and merchant.drops_left > 0:
+        merchant.drops_left -= 1
+        order.drop_kind = "plan"
+    else:
         raise PlanError("no drops left")
-    merchant.drops_left -= 1
     order.drop_used = True
     return True
 
@@ -127,7 +320,18 @@ def return_drop(merchant: Merchant, order: Order, at: datetime) -> bool:
     """
     if not order.drop_used:
         return False
-    order.drop_used = False
+    kind = order.drop_kind or "plan"
+    order.drop_used, order.drop_kind = False, None
+    if kind == "bonus":
+        same_bonus = (
+            merchant.bonus_drops_until is not None
+            and at < merchant.bonus_drops_until
+            and merchant.plan_starts is not None
+            and merchant.plan_starts <= order.created_at
+        )
+        if same_bonus:
+            merchant.bonus_drops_left = (merchant.bonus_drops_left or 0) + 1
+        return False  # drops_left didn't grow
     same_plan = (
         merchant.plan is not None
         and merchant.plan_starts is not None
@@ -208,6 +412,7 @@ class Approval:
     fiscal: FiscalDocument
     receipt: Receipt | None
     was_pending: bool  # the merchant was new (PENDING) and is now ACTIVE
+    start: PlanStart
 
 
 def approve_plan_request(
@@ -253,7 +458,7 @@ def approve_plan_request(
         request.status = PlanRequestStatus.APPROVED
         request.approved_by = str(approved_by)
         request.approved_at = at
-        activate_plan(merchant, request.plan, at)
+        start = start_or_queue(merchant, request, at)
         was_pending = merchant.status == MerchantStatus.PENDING
         if was_pending:
             merchant.status = MerchantStatus.ACTIVE
@@ -263,7 +468,7 @@ def approve_plan_request(
         receipt = None
         if efris_fdn:
             receipt = billing.record_fdn(session, fiscal, efris_fdn, efris_verification_code, str(approved_by), at)
-        return Approval(request, fiscal, receipt, was_pending)
+        return Approval(request, fiscal, receipt, was_pending, start)
 
 
 def reject_plan_request(session: Session, request: PlanRequest, admin_id: str, at: datetime | None = None) -> None:

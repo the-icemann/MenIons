@@ -163,6 +163,7 @@ class Merchant(Base):
         CheckConstraint(_one_of("expected_daily_drops", EXPECTED_DAILY_DROPS), name="expected_daily_drops"),
         CheckConstraint(_one_of("plan", PLAN_KEYS), name="plan"),
         CheckConstraint("drops_left >= 0", name="drops_left_not_negative"),
+        CheckConstraint("bonus_drops_left >= 0", name="bonus_drops_left_not_negative"),
         CheckConstraint("cardinality(priority_rider_ids) <= 2", name="max_two_priority_riders"),
     )
 
@@ -186,6 +187,27 @@ class Merchant(Base):
     tin: Mapped[str | None] = mapped_column(String(16))
     privacy_accepted_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
+    # A renewal of the same plan paid before the current one ended: it starts when this one ends.
+    queued_request_id: Mapped[int | None] = mapped_column(ForeignKey("plan_requests.id", use_alter=True))
+    # Thank-you drops: given when a Monthly plan is renewed, from last month's unused drops,
+    # usable in the first days of the new plan (until bonus_drops_until); they never carry over.
+    # bonus_drops_given is how many were given, for the day-by-day schedule (plans.giveback_schedule).
+    bonus_drops_given: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    bonus_drops_left: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    bonus_drops_until: Mapped[datetime | None] = mapped_column(TZDateTime)
+
+
+class PlanNotice(Base):
+    """A renewal reminder sent to a merchant, once per plan period (keyed by when it started)."""
+
+    __tablename__ = "plan_notices"
+    __table_args__ = (UniqueConstraint("merchant_id", "kind", "plan_starts"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # low_drops | ending | ended
+    plan_starts: Mapped[datetime] = mapped_column(TZDateTime)
+    at: Mapped[datetime] = mapped_column(TZDateTime)
 
 
 class Rider(Base):
@@ -386,6 +408,8 @@ class Order(Base):
     tracking_token: Mapped[str] = mapped_column(String(64), unique=True)
     status: Mapped[str] = mapped_column(String(16), index=True)
     drop_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Which drop it used: "plan" or "bonus" (a thank-you drop). NULL when it holds none.
+    drop_kind: Mapped[str | None] = mapped_column(String(8))
     created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
     # Set when the data clean-up removed the customer's pin, directions and the photos.
@@ -455,6 +479,9 @@ class PlanRequest(Base):
     paid_claimed_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     approved_by: Mapped[str | None] = mapped_column(Text)
     approved_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    # When the plan this payment bought starts: on approval, or when the current plan ends
+    # for an early renewal.
+    starts_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
 
 

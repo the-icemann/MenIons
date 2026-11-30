@@ -70,6 +70,32 @@ EFRIS: an admin issues it on URA's portal and sends /fdn REF FDN CODE   (EFRIS_P
   `PAYMENTS_PROVIDER=pawapay` and `PAWAPAY_API_TOKEN`, and point the deposit and refund callback URLs
   at `<PUBLIC_BASE_URL>/webhooks/pawapay?k=<PAWAPAY_CALLBACK_TOKEN>`.
 
+## Plan renewals and thank-you drops
+
+- **Renewing early** (the same plan, with drops left) doesn't replace the current plan: the new one
+  is paid now and starts when the current plan ends, or as soon as its drops run out. Unused drops
+  never carry over. Switching to another plan starts it at once; the merchant is warned first that
+  the old plan's unused drops expire. Only one renewal can wait at a time. A refunded renewal that
+  hasn't started is simply dropped. Its receipt runs from when it starts.
+- **Thank-you drops (the give-back).** Renewing Monthly as Monthly (early, or within 3 days of it
+  ending) gives back part of last month's unused drops U: `R(U) = 32 × (1 − e^(−U/60))`, rounded down
+  (`plans.thank_you_drops`). Each extra unused drop earns less, R never exceeds U, and the most anyone
+  gets is 18 (for 53 unused). They're usable only on the **Tuesday, Thursday and Friday of the new
+  month's first week** (the first 7 Kampala days always hold one of each), opened in date order,
+  front-loaded, at most 11 a day (e.g. 7 back: 3, 2, 2). Ones not used carry to the next of those days,
+  and they're used before the paid drops. They expire after the last of the three and never roll over
+  again. On the morning of each bonus day (from 07:00), while some remain, the merchant is told how many
+  they can use today (with what carried over) and the next bonus day, or that today is the last.
+  Tune with `GIVEBACK_MAX`, `GIVEBACK_TAU`, `GIVEBACK_DAILY_CAP`, `BONUS_WEEKDAYS`.
+
+  | Unused | 2 | 10 | 20 | 30 | 53 |
+  | --- | --- | --- | --- | --- | --- |
+  | Given back | 1 | 4 | 9 | 12 | 18 |
+- **Reminders** (`app/renewals.py`, from the worker), each once per plan period, with a *Renew now*
+  button: drops running low (Daily: last drop, Weekly: 3, Monthly: 10), the plan ending soon (2 hours,
+  1 day, 3 days before) and the plan having ended (only within 7 days). None once a renewal is waiting.
+  Outside the 24-hour window they need `WHATSAPP_UPDATE_TEMPLATE`.
+
 ## Rider shifts and bikes
 
 ```
@@ -303,7 +329,8 @@ Also open:
 | File | Job |
 | --- | --- |
 | `app/orders.py` | `create_order()` and `transition()`: the only ways to set an order's status |
-| `app/plans.py` | Plan catalogue, drop accounting, plan purchase requests, `approve_plan_request()` |
+| `app/plans.py` | Plan catalogue, drop accounting, plan purchase requests, `approve_plan_request()`, early renewals (`start_or_queue()`, `roll_over()`) and thank-you drops |
+| `app/renewals.py` | Starting renewals paid early, and the reminders to renew |
 | `app/billing.py` | Plan payments end to end: pawaPay deposits, EFRIS documents (`record_fdn()`), refunds, `reconcile()` and the daily summary |
 | `app/payments/` | The gateway protocol, the pawaPay v2 client, the `/webhooks/pawapay` callback, and a fake for tests |
 | `app/efris.py` | EFRIS providers: `manual` (admins type the FDN) and `fake`; where a URA or integrator connection plugs in |

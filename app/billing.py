@@ -221,7 +221,7 @@ def record_fdn(
         request=request,
         plan_name=plan.name,
         drops=plan.drops,
-        valid_until=plans.plan_end(plan, request.approved_at),
+        valid_until=plans.plan_end(plan, request.starts_at or request.approved_at),
         paid_with=_paid_with(session, request),
         efris_fdn=fdn,
         efris_verification_code=verification_code,
@@ -580,10 +580,11 @@ def settle_deposit(session: Session, deposit: Deposit, tx: Transaction, at: date
 
     approval = plans.approve_plan_request(session, request, f"{AUTO_PREFIX}{deposit.deposit_id}", at)
     plan = plans.get_plan(request.plan)
+    started = plans.start_message(approval.start) if approval else ""
     _welcome_paid_merchant(
         session, merchant, at,
-        f"🎉 Payment received from {network} {local_phone(deposit.payer_phone)}. Your *{plan.name}* plan is "
-        f"active: {plan.drops} drops until {when(merchant.plan_ends)}.\n\nYour receipt with URA's EFRIS number follows shortly.",
+        f"🎉 Payment received from {network} {local_phone(deposit.payer_phone)}. {started}"
+        "\n\nYour receipt with URA's EFRIS number follows shortly.",
     )  # fmt: skip
     new = "🆕 New shop now ACTIVE. " if approval and approval.was_pending else ""
     notify_admins(
@@ -748,10 +749,14 @@ def complete_refund(session: Session, refund: Refund, at: datetime | None = None
         return
 
     request.status = PlanRequestStatus.REFUNDED
-    # End the plan if it is still the one this payment bought.
-    if merchant.plan == request.plan and merchant.plan_starts == request.approved_at:
+    # A renewal still waiting to start is simply dropped. Otherwise end the plan if it is
+    # still the one this payment bought.
+    if merchant.queued_request_id == request.id:
+        merchant.queued_request_id = None
+    elif merchant.plan == request.plan and merchant.plan_starts == (request.starts_at or request.approved_at):
         merchant.drops_left = 0
         merchant.plan_ends = at
+        merchant.bonus_drops_left, merchant.bonus_drops_given, merchant.bonus_drops_until = 0, 0, None
     invoice = session.execute(
         select(FiscalDocument).where(
             FiscalDocument.plan_request_id == request.id, FiscalDocument.kind == FiscalKind.INVOICE

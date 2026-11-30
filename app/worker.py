@@ -6,6 +6,7 @@ Every 30 seconds:
   - alert admins about FDNs waiting longer than EFRIS_ALERT_HOURS
   - rider shifts (app/shifts.py watch): shift reminders, late/no-show alerts, check-in
     reminders, closing idle shifts and shifts left open after the working day, bike-return nudges
+  - plan renewals (app/renewals.py): start renewals paid early, remind merchants to renew
 Once a day, after 07:00 Kampala time:
   - send the admins the daily check (sales, EFRIS, anything that doesn't add up)
   - delete personal data past DATA_RETENTION_DAYS
@@ -26,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app import billing, payments, privacy, shifts
+from app import billing, payments, privacy, renewals, shifts
 from app.bots.effects import notify_admins
 from app.clock import KAMPALA, kampala_date, utcnow
 from app.db import get_sessionmaker
@@ -72,6 +73,7 @@ FREQUENT: list[tuple[str, Callable[[Session, datetime], object]]] = [
     ("fiscalise", lambda s, now: billing.fiscalise_pending(s, now, commit_and_send)),
     ("efris_alerts", billing.alert_stale_fiscal),
     ("shift_watch", shifts.watch),
+    ("plan_renewals", renewals.watch),
 ]
 DAILY: list[tuple[str, Callable[[Session, datetime], object]]] = [
     ("daily_check", daily_check),
