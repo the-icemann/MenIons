@@ -39,6 +39,10 @@ CHECKIN_REMINDER_AFTER = timedelta(minutes=5)
 RETURN_NUDGE_AFTER = timedelta(minutes=15)
 RETURN_CALL_AFTER = timedelta(minutes=30)
 MISSING_AFTER = timedelta(minutes=60)
+# A delivery in progress pauses the bike alerts, but only this long past the return time.
+JOB_PAUSE_LIMIT = timedelta(hours=2)
+# "Not working" can undo a shift start only this soon after it, and before taking the bike.
+NOT_WORKING_WINDOW = timedelta(minutes=15)
 LAST_CALL = timedelta(minutes=30)
 MIN_RETURN_PHOTOS = 2
 
@@ -280,6 +284,33 @@ def start_shift(
     return Started(shift, ci, slot)
 
 
+def convert_to_slot(session: Session, rider: Rider, at: datetime, *, force: bool = False) -> Started | None:
+    """A rostered rider on an extra shift when their own slot opens: the extra shift ends and
+    the rostered one (with the bike) starts, so the slot isn't blocked or reported as a no-show."""
+    shift = open_shift(session, rider)
+    if shift is None or shift.kind != EXTRA or rider.rotation_group is None:
+        return None
+    slot = startable_slot(session, rider, at, force=force)
+    if slot is None or _started_slot(session, rider, slot):
+        return None
+    end_shift(session, rider, shift, at, "button", actor="system")
+    return start_shift(session, rider, at, "admin" if force else "message", force_slot=force)
+
+
+def ensure_check_in(session: Session, rider: Rider, at: datetime) -> CheckIn | None:
+    """In strict mode, a fresh check-in link for a rider on shift who hasn't checked in and has no
+    link still valid (it expired, or the shift predates check-ins). None if nothing is needed."""
+    if get_settings().checkin_mode != "strict":
+        return None
+    shift = open_shift(session, rider)
+    if shift is None or checked_in(session, rider, shift, at):
+        return None
+    valid = session.execute(
+        select(CheckIn.id).where(CheckIn.shift_id == shift.id, CheckIn.done_at.is_(None), CheckIn.expires_at > at)
+    ).first()
+    return None if valid else create_check_in(session, rider, shift, at)
+
+
 def touch(session: Session, rider: Rider, at: datetime) -> Shift | None:
     """Record activity on the open shift. A rider marked on shift without a shift row (from
     before shifts were recorded) gets one, silently and without a check-in."""
@@ -510,10 +541,15 @@ def holder(session: Session, bike_id: int, *, before: Shift | None = None) -> Sh
 
 
 def return_due(shift: Shift) -> datetime | None:
-    """When the bike of this shift should have been back: the shift's scheduled end, or when it
-    ended if that was earlier. None while the shift is still running."""
-    due = [t for t in (shift.scheduled_end, shift.ended_at) if t is not None]
-    return min(due) if due else None
+    """When the bike of this shift should have been back: the shift's scheduled end, or when the
+    office or rider ended it if that was earlier."""
+    if shift.scheduled_end is None:
+        return shift.ended_at
+    # A shift the system closed (idle, end of day) is dated back to the last activity: that
+    # isn't when the bike was due. Only an end someone chose (the office, the rider) is.
+    if shift.ended_at is not None and shift.end_reason not in ("idle", "day_end"):
+        return min(shift.scheduled_end, shift.ended_at)
+    return shift.scheduled_end
 
 
 def held_by_other(session: Session, shift: Shift) -> Shift | None:
@@ -568,20 +604,29 @@ def missing_report(session: Session, shift: Shift, now: datetime) -> str:
     return "\n".join(lines)
 
 
+def _codes_in_progress(session: Session, rider: Rider) -> list[str]:
+    return list(
+        session.execute(select(Order.code).where(Order.rider_id == rider.id, Order.status.in_(IN_PROGRESS))).scalars()
+    )
+
+
 def _watch_bikes(session: Session, now: datetime) -> None:
     """The escalation ladder for a bike not handed back after its shift: the rider is told
     (+15 min), the office is told to call the rider and guarantor (+30), then gets the full
-    "possibly missing" report (+60). Paused while the rider is still delivering."""
+    "possibly missing" report (+60). Paused while the rider is still delivering, but never more
+    than JOB_PAUSE_LIMIT past the return time: a stuck order can't silence it."""
     for bike in session.execute(select(Bike).where(Bike.active.is_(True)).order_by(Bike.id)).scalars():
         shift = holder(session, bike.id)
         due = return_due(shift) if shift is not None else None
         if due is None or now < due + RETURN_NUDGE_AFTER:
             continue
         rider = session.get(Rider, shift.rider_id)
-        if jobs_in_progress(session, rider):
-            continue
-        key, label = str(shift.id), bike_label(session, bike.id)
         late = now - due
+        busy = _codes_in_progress(session, rider)
+        if busy and late < JOB_PAUSE_LIMIT:
+            continue  # still delivering: give them time, but not forever
+        key, label = str(shift.id), bike_label(session, bike.id)
+        still = f" Their app still shows {', '.join(busy)} in progress." if busy else ""
         if not _logged(session, "return_nudge", rider, key):
             outbox(session).buttons(
                 rider.phone,
@@ -589,7 +634,7 @@ def _watch_bikes(session: Session, now: datetime) -> None:
                 [("r:off", "Hand over bike")],
                 optional=True,
             )
-            notify_admins(session, f"🛵 {rider.name} hasn't handed back {label} yet (due {local_time(due)}).")
+            notify_admins(session, f"🛵 {rider.name} hasn't handed back {label} yet (due {local_time(due)}).{still}")
             log(session, "return_nudge", now, rider=rider, shift=shift, key=key)
         if late >= RETURN_CALL_AFTER and not _logged(session, "return_call", rider, key):
             guarantor = (
@@ -601,11 +646,11 @@ def _watch_bikes(session: Session, now: datetime) -> None:
             notify_admins(
                 session,
                 f"📞 {label} is {int(late.total_seconds() // 60)} min late back. "
-                f"Call {rider.name} now: {local_phone(rider.phone)}.{guarantor}",
+                f"Call {rider.name} now: {local_phone(rider.phone)}.{guarantor}{still}",
             )
             log(session, "return_call", now, rider=rider, shift=shift, key=key)
         if late >= MISSING_AFTER and not _logged(session, "bike_missing", rider, key):
-            notify_admins(session, missing_report(session, shift, now))
+            notify_admins(session, missing_report(session, shift, now) + (f"\n{still.strip()}" if still else ""))
             log(session, "bike_missing", now, rider=rider, shift=shift, key=key)
 
 
@@ -636,6 +681,13 @@ def _watch_roster(session: Session, now: datetime) -> None:
     for rider in _rostered(session):
         slot = slot_for(rider, kampala_date(now))
         if slot is None or _started_slot(session, rider, slot):
+            continue
+        if rider.on_shift:
+            started = convert_to_slot(session, rider, now)
+            if started is not None:
+                from app.bots.rider import announce_start  # the rider bot imports this module
+
+                announce_start(session, rider, started, can_undo=False)
             continue
         bike = bike_label(session, slot.bike_id)
         the_bike = bike or "your bike"

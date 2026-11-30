@@ -180,3 +180,45 @@ def test_forgetting_an_applicant(session, fake_provider):
     assert "1 rider application(s)" in result
     application = session.execute(select(RiderApplication)).scalars().all()[-1]
     assert application.status == ApplicationStatus.REJECTED and application.national_id is None
+
+
+def test_ride_with_us_works_straight_from_the_welcome(session):
+    newcomer = phone()
+    say(session, newcomer, "Hello")
+    out = tap(session, newcomer, "app:apply")
+    assert ("app:agree", "I agree") in buttons(out, newcomer)
+    other = phone()
+    say(session, other, "Hello")
+    assert ("app:agree", "I agree") in buttons(say(session, other, "rider"), other)
+
+
+def test_photos_of_an_unfinished_application_are_deleted(session, fake_provider):
+    applicant = phone()
+    tap(session, applicant, "app:apply")
+    tap(session, applicant, "app:agree")
+    for words in ("Musa Kato", "DL1234567", "CM90001234ABCD", "UFA123B", "Kisugu", "Nakato Sarah", "0701234567"):
+        say(session, applicant, words)
+    photo(session, applicant, fake_provider)
+    photo(session, applicant, fake_provider)
+    from app.models import Conversation
+
+    files = list(session.get(Conversation, applicant).context["photos"].values())
+    assert len(files) == 2 and all(Path(p).is_file() for p in files)
+    tap(session, applicant, "app:restart")
+    assert not any(Path(p).exists() for p in files)
+    # Abandoned: removed by the clean-up; deleted on request: removed by /forget.
+    for cleanup in ("purge", "forget"):
+        who = phone()
+        tap(session, who, "app:apply")
+        tap(session, who, "app:agree")
+        for words in ("Musa Kato", "DL1234567", "CM90001234ABCD", "UFA123B", "Kisugu", "Nakato Sarah", "0701234567"):
+            say(session, who, words)
+        photo(session, who, fake_provider)
+        files = list(session.get(Conversation, who).context["photos"].values())
+        if cleanup == "purge":
+            session.get(Conversation, who).updated_at = T0 - timedelta(days=200)
+            session.flush()
+            privacy.purge_old_data(session, T0)
+        else:
+            privacy.forget(session, who, T0)
+        assert not any(Path(p).exists() for p in files)

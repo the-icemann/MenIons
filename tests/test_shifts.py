@@ -607,3 +607,89 @@ def test_spiro_id_is_kept_on_the_bike(session):
     bike = session.execute(select(Bike).where(Bike.code == "EV-03")).scalar_one()
     assert bike.spiro_id == "SPR-UG-0099"
     assert "Spiro SPR-UG-0099" in body(say(session, ADMIN, "/bikes", now))
+
+
+# --- Review fixes ------------------------------------------------------------------------------
+
+
+def test_a_shift_the_system_closes_is_overdue_from_its_scheduled_end_not_the_last_message(session):
+    rider = rostered(session, make_bike(session), "A")
+    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    say(session, rider.phone, "waiting at the office", kla(f"{DAY1} 11:30"))
+    take_outbox(session)
+    shifts.watch(session, kla(f"{DAY1} 14:00"))  # idle-closed now, dated 11:30
+    assert not rider.on_shift
+    out = body(take_outbox(session), ADMIN)
+    assert "POSSIBLY MISSING" not in out and "Call Musa K" not in out
+    shifts.watch(session, kla(f"{DAY1} 14:15"))
+    out = body(take_outbox(session), ADMIN)
+    assert "hasn't handed back EV-01 (UFA123B) yet (due 14:00)" in out and "POSSIBLY MISSING" not in out
+
+
+def test_an_extra_shift_becomes_the_rostered_one_when_the_slot_opens(session):
+    bike = make_bike(session)
+    rider = rostered(session, bike, "B")  # evening rider
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 13:00"))
+    assert open_shift(session, rider).kind == "extra"
+    take_outbox(session)
+    shifts.watch(session, kla(f"{DAY1} 13:30"))
+    shift = open_shift(session, rider)
+    assert shift.kind == "evening" and shift.bike_id == bike.id
+    assert "Evening shift started at 13:30 on EV-01" in body(take_outbox(session), rider.phone)
+    shifts.watch(session, kla(f"{DAY1} 15:31"))
+    assert "No-show" not in body(take_outbox(session), ADMIN)
+
+
+def test_a_message_also_turns_an_extra_shift_into_the_rostered_one(session):
+    rider = rostered(session, make_bike(session), "A")
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 06:00"))  # before the window
+    assert open_shift(session, rider).kind == "extra"
+    say(session, rider.phone, "at the office", kla(f"{DAY1} 06:45"))
+    assert open_shift(session, rider).kind == "day"
+
+
+def test_strict_mode_can_t_be_bypassed_by_listing_or_accepting_jobs(session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "checkin_mode", "strict")
+    rider = make_rider(session, on_shift=False)
+    order = book(session, make_merchant(session))
+    advance(session, order, rider, S.READY)
+    out = tap(session, rider.phone, "r:open", kla(f"{DAY1} 22:00"))  # quiet hours: no auto-start
+    assert "Go on shift* and check in first" in body(out)
+    out = tap(session, rider.phone, f"acc:{order.id}", kla(f"{DAY1} 22:01"))
+    assert "Check in first" in body(out) and order.status == S.READY
+
+
+def test_strict_mode_reissues_an_expired_check_in_link(session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "checkin_mode", "strict")
+    rider = make_rider(session, on_shift=False)
+    _start(session, rider, kla(f"{DAY1} 07:30"))
+    assert "https://menions.test/c/" not in body(say(session, rider.phone, "ok", kla(f"{DAY1} 08:00")))
+    out = say(session, rider.phone, "the link expired", kla(f"{DAY1} 11:00"))
+    assert "📍 Check in" in body(out)
+    links = session.execute(select(CheckIn).where(CheckIn.rider_id == rider.id)).scalars().all()
+    assert len(links) == 2
+    legacy = make_rider(session, name="Okello P")  # on shift from before check-ins existed
+    assert "📍 Check in" in body(say(session, legacy.phone, "hi", kla(f"{DAY1} 09:00")))
+
+
+def test_not_working_only_undoes_a_fresh_start(session):
+    rider = rostered(session, make_bike(session), "A")
+    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    out = tap(session, rider.phone, "r:notworking", kla(f"{DAY1} 07:20"))
+    assert "can't be undone" in body(out) and open_shift(session, rider) is not None
+    other = rostered(session, make_bike(session, code="EV-02", plate="UFB456C"), "A", name="Okello P")
+    say(session, other.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, other.phone, "r:bike_ok", kla(f"{DAY1} 07:02"))
+    assert "can't be undone" in body(tap(session, other.phone, "r:notworking", kla(f"{DAY1} 07:05")))
+
+
+def test_a_stuck_delivery_pauses_the_bike_alerts_for_two_hours_at_most(session):
+    rider = rostered(session, make_bike(session), "B")
+    say(session, rider.phone, "hi", kla(f"{DAY1} 14:00"))
+    order = advance(session, book(session, make_merchant(session)), rider, S.PICKED_UP, at=kla(f"{DAY1} 20:20"))
+    take_outbox(session)
+    shifts.watch(session, kla(f"{DAY1} 22:00"))
+    assert "handed back" not in body(take_outbox(session), ADMIN)
+    shifts.watch(session, kla(f"{DAY1} 23:00"))
+    out = body(take_outbox(session), ADMIN)
+    assert "POSSIBLY MISSING" in out and f"still shows {order.code} in progress" in out

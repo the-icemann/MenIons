@@ -673,9 +673,11 @@ def cmd_startshift(session, admin, args, event):
     rider = _rider_by_phone(session, args[0])
     if not rider.active or rider.privacy_accepted_at is None:
         raise CommandError(f"{rider.name} can't start yet (removed, or hasn't accepted the privacy notice)")
-    if shifts.open_shift(session, rider) is not None:
-        return f"{rider.name} is already on shift."
-    started = shifts.start_shift(session, rider, event.received_at, "admin", force_slot=True)
+    started = shifts.convert_to_slot(session, rider, event.received_at, force=True)
+    if started is None:
+        if shifts.open_shift(session, rider) is not None:
+            return f"{rider.name} is already on shift."
+        started = shifts.start_shift(session, rider, event.received_at, "admin", force_slot=True)
     rider_bot.announce_start(session, rider, started, can_undo=False)
     shift = started.shift
     late = f", {shift.late_minutes} min late" if shift.late_minutes else ""

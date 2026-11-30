@@ -15,7 +15,7 @@ from app.events import InboundEvent, MediaReceived
 from app.messaging import save_media
 from app.models import Conversation
 from app.phones import InvalidPhone, normalize_phone
-from app.privacy import privacy_link
+from app.privacy import discard_context_files, privacy_link
 
 KEYWORDS = frozenset({"rider", "ride", "apply", "boda", "job", "jobs", "work"})
 PHOTO_STEPS = {
@@ -51,7 +51,8 @@ def wants_to_apply(session: Session, event: InboundEvent, conversation: Conversa
         return False
     if riders.open_application(session, conversation.phone) is not None:
         return True
-    return not conversation.step and text_of(event).lower().strip(" !.") in KEYWORDS
+    welcome_or_nothing = conversation.step in (None, "", "onb:welcome")
+    return welcome_or_nothing and text_of(event).lower().strip(" !.") in KEYWORDS
 
 
 def _summary(c: dict) -> str:
@@ -74,10 +75,12 @@ def handle(session: Session, event: InboundEvent, conversation: Conversation) ->
         out.text(phone, "Your rider application is with the office. We'll message you here once it's checked. 🙏")
         return
     if choice == "app:no":
+        discard_context_files(conversation)
         clear(conversation)
         out.text(phone, "No problem. Send *rider* any time you'd like to apply.")
         return
     if choice in ("app:apply", "app:restart") or not step_of(conversation, "app:") or is_reset(event):
+        discard_context_files(conversation)  # photos from an unfinished application
         clear(conversation)
         go(conversation, "app:agree")
         out.buttons(phone, welcome(phone), [("app:agree", "I agree"), ("app:no", "Not now")])

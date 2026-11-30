@@ -68,12 +68,8 @@ def show_menu(session: Session, conversation: Conversation, rider: Rider, intro:
 
 
 def _available(session: Session, conversation: Conversation, rider: Rider, at=None) -> None:
-    if at is not None and rider.on_shift and not shifts.can_get_offers(session, rider, at):
-        shift = shifts.open_shift(session, rider)
-        if not shifts.checked_in(session, rider, shift, at):
-            show_menu(session, conversation, rider, "📍 Check in first (the link we sent you) to see and get jobs.")
-        else:
-            show_menu(session, conversation, rider, "Your shift is nearly over, so no new jobs. Finish what you have.")
+    if at is not None and not shifts.can_get_offers(session, rider, at):
+        show_menu(session, conversation, rider, _no_jobs_reason(session, rider, at))
         return
     ready = session.execute(select(Order).where(Order.status == S.READY).order_by(Order.id).limit(10)).scalars().all()
     if not ready:
@@ -87,6 +83,15 @@ def _available(session: Session, conversation: Conversation, rider: Rider, at=No
     box(session).list(
         conversation.phone, "Jobs waiting. Pick one to accept it:", "See jobs", [{"title": "Jobs", "rows": rows}]
     )
+
+
+def _no_jobs_reason(session: Session, rider: Rider, at) -> str:
+    shift = shifts.open_shift(session, rider)
+    if shift is None:
+        return "📍 Tap *Go on shift* and check in first to see and take jobs."
+    if not shifts.checked_in(session, rider, shift, at):
+        return "📍 Check in first (the link we sent you) to see and take jobs."
+    return "Your shift is nearly over, so no new jobs. Finish what you have."
 
 
 def _next_buttons(order: Order) -> list[tuple[str, str]]:
@@ -121,6 +126,9 @@ def _accept(session: Session, event: InboundEvent, conversation: Conversation, r
         return
     if shifts.open_shift(session, rider) is None:
         announce_start(session, rider, shifts.start_shift(session, rider, event.received_at, "job"), can_undo=False)
+    if not shifts.can_get_offers(session, rider, event.received_at):
+        show_menu(session, conversation, rider, _no_jobs_reason(session, rider, event.received_at))
+        return
     try:
         side_effects = orders.transition(session, order, S.ASSIGNED, "rider", rider.id, at=event.received_at)
     except (InvalidTransition, TransitionConditionFailed):
@@ -285,6 +293,16 @@ def _not_working(session: Session, event: InboundEvent, conversation: Conversati
     if shifts.jobs_in_progress(session, rider):
         show_menu(session, conversation, rider, "You have jobs in progress, so your shift stays on. Tap *My jobs*.")
         return
+    if shift is not None and (
+        event.received_at - shift.started_at > shifts.NOT_WORKING_WINDOW or shifts.received(session, shift)
+    ):
+        box(session).buttons(
+            rider.phone,
+            f"Your shift has been on since {shifts.local_time(shift.started_at)}, so it can't be undone. "
+            "To stop now, tap *Go off shift*" + (" and hand the bike back." if shift.bike_id else "."),
+            [("r:off", "Go off shift")],
+        )
+        return
     if shift is not None:
         shifts.end_shift(session, rider, shift, event.received_at, "not_working", ended_at=shift.started_at)
         if shift.kind != shifts.EXTRA:
@@ -409,6 +427,13 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
         return
     at = event.received_at
     shifts.touch(session, rider, at)
+    converted = shifts.convert_to_slot(session, rider, at)
+    if converted is not None:
+        announce_start(session, rider, converted, can_undo=False)
+    elif rider.on_shift and choice not in ("r:off", "r:notworking"):
+        fresh = shifts.ensure_check_in(session, rider, at)
+        if fresh is not None:
+            box(session).text(rider.phone, shifts.check_in_prompt(fresh))
     missed = None if rider.on_shift else shifts.missed_collection(session, rider, at)
     if choice == "r:on":
         if rider.on_shift and shifts.open_shift(session, rider) is not None:

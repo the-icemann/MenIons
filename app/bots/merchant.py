@@ -75,7 +75,7 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
     choice, text = choice_of(event), text_of(event)
     step = step_of(conversation, "onb:")
 
-    if not step and apply.wants_to_apply(session, event, conversation):
+    if step in ("", "onb:welcome") and apply.wants_to_apply(session, event, conversation):
         apply.handle(session, event, conversation)
         return
     if choice == "onb:no":

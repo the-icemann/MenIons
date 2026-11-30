@@ -155,6 +155,18 @@ def fiscal_request(session: Session, doc: FiscalDocument) -> efris.FiscalRequest
     )
 
 
+def _plan_validity(merchant: Merchant, request: PlanRequest, plan: plans.Plan) -> dict:
+    """The dates a plan receipt prints. A renewal still waiting to start may start early (when
+    the current plan's drops run out), so a sealed receipt mustn't promise its dates yet."""
+    if merchant.queued_request_id == request.id:
+        return {
+            "valid_until": None,
+            "starts_note": f"when the current plan ends ({when(merchant.plan_ends)}) or its drops run out",
+        }
+    start = request.starts_at or request.approved_at
+    return {"valid_from": start, "valid_until": plans.plan_end(plan, start)}
+
+
 def ask_admins_for_fdn(session: Session, doc: FiscalDocument) -> None:
     """With the manual provider, tell the admins exactly what to issue on URA's portal."""
     if efris.get_provider().automatic:
@@ -221,7 +233,7 @@ def record_fdn(
         request=request,
         plan_name=plan.name,
         drops=plan.drops,
-        valid_until=plans.plan_end(plan, request.starts_at or request.approved_at),
+        **_plan_validity(merchant, request, plan),
         paid_with=_paid_with(session, request),
         efris_fdn=fdn,
         efris_verification_code=verification_code,

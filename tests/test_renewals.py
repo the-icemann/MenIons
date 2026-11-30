@@ -102,7 +102,22 @@ def test_the_receipt_of_a_queued_renewal_runs_from_when_it_starts(session):
     receipt = session.execute(
         select(Receipt).where(Receipt.plan_request_id == request.id, Receipt.type == ReceiptType.PLAN_PURCHASE)
     ).scalar_one()
-    assert "01 Feb 2027" in str(receipt.snapshot)
+    lines = dict(receipt.snapshot["lines"])
+    assert "when the current plan ends (01 Jan 2027" in lines["Plan starts"]  # no dates that could move
+    assert "Plan valid until" not in lines
+
+
+def test_a_receipt_issued_after_the_renewal_started_shows_its_real_dates(session):
+    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant.drops_left = 1
+    request, approval = pay(session, merchant, "monthly", kla("2026-12-20 10:00"))
+    book(session, merchant, at=kla("2026-12-20 11:00"))  # last drop: the renewal starts now
+    plans.roll_over(session, merchant, kla("2026-12-20 12:00"))
+    receipt = billing.record_fdn(session, approval.fiscal, "FDN-2", "VC-2", "+256799999001", kla("2026-12-20 13:00"))
+    lines = dict(receipt.snapshot["lines"])
+    assert lines["Plan valid from"].startswith("20 Dec 2026 12:00") and lines["Plan valid until"].startswith(
+        "20 Jan 2027"
+    )
 
 
 # --- Thank-you drops ---------------------------------------------------------------------------

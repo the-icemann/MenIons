@@ -99,6 +99,16 @@ def _delete_paths(paths: list[str]) -> None:
     _delete_files([Media(url=p) for p in paths if p])
 
 
+def discard_context_files(conversation: Conversation) -> int:
+    """Delete photos a conversation saved but never attached to anything: an application or a
+    bike handover left unfinished. Their paths live only in the conversation's context."""
+    photos = (conversation.context or {}).get("photos") or []
+    paths = list(photos.values()) if isinstance(photos, dict) else list(photos)
+    paths = [p for p in paths if isinstance(p, str)]
+    _delete_paths(paths)
+    return len(paths)
+
+
 def _purge_application(app: RiderApplication, now: datetime) -> None:
     _delete_paths(list((app.photos or {}).values()))
     app.photos = {}
@@ -155,6 +165,9 @@ def purge_old_data(session: Session, now: datetime | None = None) -> dict[str, i
     alerts = session.execute(
         update(AdminAlert).where(AdminAlert.at < cutoff, ~AdminAlert.data.has_key("purged")).values(data=PURGED)
     ).rowcount
+    stale = select(Conversation).where(Conversation.updated_at < cutoff, Conversation.context.has_key("photos"))
+    for conversation in session.execute(stale).scalars():
+        discard_context_files(conversation)
     conversations = session.execute(
         update(Conversation)
         .where(Conversation.updated_at < cutoff, or_(Conversation.step.is_not(None), Conversation.context != {}))
@@ -301,7 +314,9 @@ def forget(session: Session, phone: str, now: datetime | None = None) -> str:
     messages = session.execute(update(WebhookEvent).where(_mentions(phone)).values(raw=PURGED)).rowcount
     if messages:
         done.append(f"{messages} stored WhatsApp message(s) deleted")
-    if session.get(Conversation, phone) is not None:
+    conversation = session.get(Conversation, phone)
+    if conversation is not None:
+        discard_context_files(conversation)
         session.execute(delete(Conversation).where(Conversation.phone == phone))
         done.append("conversation state deleted")
     session.flush()

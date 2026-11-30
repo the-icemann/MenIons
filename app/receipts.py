@@ -367,22 +367,31 @@ def issue_plan_purchase(
     request: PlanRequest,
     plan_name: str,
     drops: int,
-    valid_until: datetime,
+    valid_until: datetime | None,
+    valid_from: datetime | None = None,
+    starts_note: str | None = None,
     paid_with: str,
     efris_fdn: str,
     efris_verification_code: str,
     at: datetime,
 ) -> Receipt:
     """Issued once URA's FDN is known, which can be a little after the plan started (so the
-    dates come from the request, not from the merchant's current plan)."""
+    dates come from the request, not from the merchant's current plan). A renewal still waiting
+    to start has no dates yet (valid_until None): it says when it will start instead."""
+    if valid_until is not None and valid_from is None:
+        valid_from = request.approved_at
     lines = [
         ["Plan", plan_name],
         ["Drops", str(drops)],
         ["Paid", format_kampala(request.approved_at)],
         ["Paid with", paid_with],
         ["Payment reference", request.momo_reference],
-        ["Plan valid from", format_kampala(request.approved_at)],
-        ["Plan valid until", format_kampala(valid_until)],
+        *(
+            [["Plan valid from", format_kampala(valid_from)], ["Plan valid until", format_kampala(valid_until)]]
+            if valid_from is not None and valid_until is not None
+            else [["Plan starts", starts_note or "when the current plan ends or its drops run out"],
+                  ["Plan runs", "for its full period from that start"]]
+        ),
     ]
     if merchant.tin:
         lines.append(["Buyer TIN", merchant.tin])
