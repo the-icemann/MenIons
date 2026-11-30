@@ -4,22 +4,26 @@ starting with "/" are commands, so an admin can also be a merchant or rider on t
 
 from __future__ import annotations
 
-import re
 import shlex
 from collections.abc import Callable
+from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import billing, orders, plans, privacy
+from app import billing, orders, plans, privacy, riders, shifts
 from app.bots import effects
 from app.bots import merchant as merchant_bot
 from app.bots import rider as rider_bot
 from app.bots.common import STATUS_LABELS, box, ctx, go, local_phone, ugx, when
+from app.clock import kampala_date
 from app.config import get_settings
 from app.events import InboundEvent
 from app.models import (
+    ROTATION_GROUPS,
     AdminAlert,
+    ApplicationStatus,
+    Bike,
     Conversation,
     FiscalDocument,
     FiscalKind,
@@ -27,12 +31,16 @@ from app.models import (
     Merchant,
     MerchantStatus,
     Order,
+    OrderEvent,
     OrderStatus,
     PlanRequest,
     PlanRequestStatus,
     RefundStatus,
     Rider,
+    RiderApplication,
+    RiderEvent,
     Role,
+    Shift,
 )
 from app.orders import InvalidTransition, TransitionConditionFailed
 from app.phones import InvalidPhone, normalize_phone
@@ -55,8 +63,20 @@ HELP = """*Admin commands*
 /cancel MNI-0001
 /unlock MNI-0001: reset wrong delivery codes
 /riders
+/applications: riders waiting for approval
+/rider approve 0772123456  /rider reject 0772123456 reason
 /rider add 0772123456 PERMIT NIN PLATE Name
 /rider remove 0772123456
+/bikes: each bike, its riders, and who has it now
+/bike add EV-01 PLATE SPIRO-ID  /bike remove EV-01
+/bike back EV-01 [battery%]: record a bike as back at the office (when the rider couldn't)
+/roster: who rides which shift today and next fortnight
+/roster 0772123456 EV-01 A: put a rider on a bike, rotation group A or B (A = day shift first)
+/roster 0772123456 off: take a rider off the roster
+/shifts [yesterday | 2026-12-01]: shifts, lateness, check-ins, handovers
+/checkin waive 0772123456: excuse a rider from today's check-in
+/startshift 0772123456: start a rider's rostered shift (with the bike) after the collection deadline
+/endshift 0772123456: end a rider's shift
 /merchants
 /suspend 0772123456  /activate 0772123456
 /mydata 0772123456: what we hold about a number
@@ -163,14 +183,18 @@ def cmd_approve(session, admin, args, event):
         session,
         conversation,
         merchant,
-        f"🎉 Payment received! Your *{plan.name}* plan is active: {plan.drops} drops until {when(merchant.plan_ends)}.{follows}",
+        f"🎉 Payment received! {plans.start_message(approval.start)}{follows}",
         now=event.received_at,
     )
+    if approval.start.queued:
+        plan_note = f"renewal of {plan.name} starts {when(approval.start.starts)}"
+    else:
+        plan_note = f"now on {plan.name}"
     if approval.receipt:
-        return f"✅ Approved {request.momo_reference}: {merchant.shop_name} now on {plan.name}. Receipt {approval.receipt.number} sent."
+        return f"✅ Approved {request.momo_reference}: {merchant.shop_name} {plan_note}. Receipt {approval.receipt.number} sent."
     billing.ask_admins_for_fdn(session, approval.fiscal)
     return (
-        f"✅ Approved {request.momo_reference}: {merchant.shop_name} now on {plan.name}.\n"
+        f"✅ Approved {request.momo_reference}: {merchant.shop_name} {plan_note}.\n"
         f"EFRIS still owed (within 24 hours): /fdn {request.momo_reference} <FDN> <code>"
     )
 
@@ -325,36 +349,87 @@ def cmd_unlock(session, admin, args, event):
     return f"{order.code} unlocked."
 
 
+def _roster_label(session, rider: Rider) -> str:
+    if rider.rotation_group is None:
+        return "not rostered"
+    bike = shifts.bike_label(session, rider.bike_id) or "no bike"
+    return f"{bike}, group {rider.rotation_group}"
+
+
 def cmd_riders(session, admin, args, event):
     rows = session.execute(select(Rider).order_by(Rider.id)).scalars().all()
     if not rows:
-        return "No riders yet. Add one: /rider add 0772123456 Name"
+        return "No riders yet. They apply by sending *rider* to this number, or: /rider add 0772123456 ..."
     return "\n".join(
-        f"{r.name} · {local_phone(r.phone)} · {'on shift' if r.on_shift else 'off shift'}{'' if r.active else ' · REMOVED'}"
+        f"{r.name} · {local_phone(r.phone)} · {'on shift' if r.on_shift else 'off shift'} · {_roster_label(session, r)}"
+        f"{'' if r.active else ' · REMOVED'}"
         for r in rows
     )
 
 
-_NIN = re.compile(r"^[A-Z0-9]{14}$")
-_DOC = re.compile(r"^[A-Z0-9/-]{4,32}$")
-_PLATE = re.compile(r"^U[A-Z0-9]{4,9}$")  # old (UFA123B) and new digital plates
+def cmd_applications(session, admin, args, event):
+    rows = session.execute(
+        select(RiderApplication).where(RiderApplication.status == ApplicationStatus.SUBMITTED)
+        .order_by(RiderApplication.id)
+    ).scalars().all()  # fmt: skip
+    if not rows:
+        return "No rider applications waiting."
+    return "Rider applications:\n" + "\n".join(
+        f"{a.name} · {local_phone(a.phone)} · plate {a.plate or 'none'} · {when(a.submitted_at)}\n{riders.review_link(a)}"
+        for a in rows
+    ) + "\n\n/rider approve PHONE  or  /rider reject PHONE reason"
+
+
 RIDER_ADD = (
     "/rider add PHONE PERMIT-NO NIN PLATE Name  (e.g. /rider add 0772123456 DL1234567 CM90001234ABCD UFA123B Musa K)"
 )
+RIDER_USAGE = "/rider approve PHONE  /rider reject PHONE reason  /rider add PHONE PERMIT-NO NIN PLATE Name  /rider remove PHONE"
+
+
+def _decide(session, admin, action, phone, args, event):
+    application = riders.open_application(session, phone)
+    if application is None:
+        raise CommandError(f"no application waiting from {local_phone(phone)}. Send /applications")
+    try:
+        if action == "approve":
+            rider = riders.approve(session, application, admin, event.received_at)
+        else:
+            reason = " ".join(args[2:]).strip()
+            if not reason:
+                raise CommandError("give a reason: /rider reject PHONE reason (the applicant is told it)")
+            riders.reject(session, application, admin, reason, event.received_at)
+    except riders.ApplicationError as exc:
+        raise CommandError(str(exc)) from None
+    if action == "approve":
+        box(session).buttons(
+            phone,
+            f"🎉 You're approved as a Men-Ions rider, {rider.name}! The office will tell you your bike and shifts. "
+            "Tap *Go on shift* when you start work.",
+            [("r:on", "Go on shift")],
+            optional=True,
+        )
+        return (
+            f"✅ {rider.name} approved as a rider; documents recorded as checked by you.\n"
+            f"Put them on the roster: /roster {local_phone(phone).replace(' ', '')} EV-01 A"
+        )
+    box(session).text(phone, f"Sorry, we can't take your rider application right now: {application.reason}", optional=True)
+    return f"Application from {application.name} turned down; they were told why."
 
 
 def cmd_rider(session, admin, args, event):
-    _need(args, 2, "/rider add PHONE PERMIT-NO NIN PLATE Name  or  /rider remove PHONE")
+    _need(args, 2, RIDER_USAGE)
     action, phone = args[0].lower(), _phone(args[1])
+    if action in ("approve", "reject"):
+        return _decide(session, admin, action, phone, args, event)
     rider = session.execute(select(Rider).where(Rider.phone == phone)).scalar_one_or_none()
     if action == "add":
         _need(args, 6, RIDER_ADD)
-        permit, nin, plate = (re.sub(r"\s", "", a).upper() for a in args[2:5])
-        if not _DOC.match(permit):
+        permit, nin, plate = (riders.clean(a) for a in args[2:5])
+        if not riders.PERMIT.match(permit):
             raise CommandError(f"{args[2]} doesn't look like a driving permit number. {RIDER_ADD}")
-        if not _NIN.match(nin):
+        if not riders.NIN.match(nin):
             raise CommandError(f"{args[3]} isn't a national ID number (NIN: 14 letters and digits). {RIDER_ADD}")
-        if not _PLATE.match(plate):
+        if not riders.PLATE.match(plate):
             raise CommandError(f"{args[4]} isn't a Ugandan number plate (starts with U, like UFA123B). {RIDER_ADD}")
         name = " ".join(args[5:])
         if rider is None:
@@ -377,9 +452,258 @@ def cmd_rider(session, admin, args, event):
     if action == "remove":
         if rider is None:
             raise CommandError(f"no rider with phone {args[1]}")
-        rider.active, rider.on_shift = False, False
-        return f"Rider {rider.name} removed."
-    raise CommandError("usage: /rider add PHONE PERMIT-NO NIN PLATE Name  or  /rider remove PHONE")
+        shifts.end_shift(session, rider, shifts.open_shift(session, rider), event.received_at, "admin",
+                         actor="admin", actor_id=admin)  # fmt: skip
+        rider.active, rider.bike_id, rider.rotation_group = False, None, None
+        return f"Rider {rider.name} removed (and taken off the roster)."
+    raise CommandError(f"usage: {RIDER_USAGE}")
+
+
+def _bike(session, code: str) -> Bike:
+    bike = session.execute(select(Bike).where(Bike.code == code.upper())).scalar_one_or_none()
+    if bike is None:
+        raise CommandError(f"no bike {code}. Send /bikes")
+    return bike
+
+
+def _custody(session, bike: Bike, now) -> str:
+    shift = shifts.holder(session, bike.id)
+    if shift is None:
+        last = shifts.last_return(session, bike.id)
+        if last is None:
+            return "at the office"
+        battery = f", {last.battery_pct}%" if last.battery_pct is not None else ""
+        return f"at the office (handed back {when(last.at)}{battery})"
+    rider = session.get(Rider, shift.rider_id)
+    due = shifts.return_due(shift)
+    if due is not None and now >= due:
+        deadline = shifts.return_deadline(session, shift)
+        if now < deadline:
+            return f"with {rider.name}, shift over, due back by {shifts.local_time(deadline)}"
+        return f"⚠️ NOT HANDED BACK by {rider.name} (due {when(deadline)})"
+    return f"with {rider.name} since {shifts.local_time(shift.started_at)} ({shift.kind} shift)"
+
+
+def cmd_bikes(session, admin, args, event):
+    rows = session.execute(select(Bike).order_by(Bike.code)).scalars().all()
+    if not rows:
+        return "No bikes yet. Add one: /bike add EV-01 UFA123B SPIRO-ID"
+    lines = []
+    for bike in rows:
+        riders_on = session.execute(
+            select(Rider).where(Rider.bike_id == bike.id, Rider.active.is_(True)).order_by(Rider.rotation_group)
+        ).scalars().all()  # fmt: skip
+        who = ", ".join(f"{r.name} ({r.rotation_group})" for r in riders_on) or "no riders"
+        spiro = f" · Spiro {bike.spiro_id}" if bike.spiro_id else " · no Spiro ID"
+        state = "RETIRED" if not bike.active else _custody(session, bike, event.received_at)
+        lines.append(f"*{bike.code}* · {bike.plate or 'no plate'}{spiro} · {who}\n   {state}")
+    return "\n".join(lines)
+
+
+BIKE_USAGE = "/bike add CODE [PLATE] [SPIRO-ID]  /bike back CODE [BATTERY%]  /bike remove CODE"
+
+
+def cmd_bike(session, admin, args, event):
+    _need(args, 2, BIKE_USAGE)
+    action, code = args[0].lower(), riders.clean(args[1])
+    if action == "add":
+        plate = riders.clean(args[2]) if len(args) > 2 else None
+        if plate and not riders.PLATE.match(plate):
+            raise CommandError(f"{args[2]} isn't a Ugandan number plate (starts with U, like UFA123B)")
+        spiro_id = args[3].strip()[:40] if len(args) > 3 else None
+        bike = session.execute(select(Bike).where(Bike.code == code)).scalar_one_or_none()
+        if bike is None:
+            bike = Bike(code=code, plate=plate, spiro_id=spiro_id, active=True)
+            session.add(bike)
+        else:
+            bike.plate, bike.spiro_id, bike.active = plate or bike.plate, spiro_id or bike.spiro_id, True
+        session.flush()
+        shifts.log(session, "bike_added", event.received_at, bike_id=bike.id, actor="admin", actor_id=admin)
+        missing = "" if bike.spiro_id else f"\nAdd its Spiro ID too, so it can be traced: /bike add {code} {bike.plate or 'PLATE'} SPIRO-ID"
+        return f"Bike {code} saved. Put riders on it: /roster PHONE {code} A{missing}"
+    if action == "back":
+        bike = _bike(session, code)
+        shift = shifts.holder(session, bike.id)
+        if shift is None:
+            return f"{bike.code} is already recorded as at the office."
+        battery = None
+        if len(args) > 2:
+            raw = args[2].replace("%", "")
+            if not (raw.isdigit() and 0 <= int(raw) <= 100):
+                raise CommandError("the battery is a percentage from 0 to 100, like /bike back EV-01 45")
+            battery = int(raw)
+        rider = session.get(Rider, shift.rider_id)
+        at = event.received_at
+        shifts.record_return(session, rider, shift, at, [], battery, note="recorded by the office", actor="admin",
+                             actor_id=admin)  # fmt: skip
+        rider_bot.bike_is_back(session, bike.id)
+        if shift.ended_at is None:
+            shifts.end_shift(session, rider, shift, at, "handover", actor="admin", actor_id=admin)
+            box(session).text(rider.phone, f"✅ The office recorded {bike.code} as handed back. ⚪ You're off shift.",
+                              optional=True)  # fmt: skip
+        return f"✅ {bike.code} recorded as back at the office (from {rider.name})."
+    if action == "remove":
+        bike = _bike(session, code)
+        bike.active = False
+        for rider in session.execute(select(Rider).where(Rider.bike_id == bike.id)).scalars():
+            rider.bike_id = rider.rotation_group = None
+        shifts.log(session, "bike_retired", event.received_at, bike_id=bike.id, actor="admin", actor_id=admin)
+        return f"Bike {code} retired; its riders are off the roster."
+    raise CommandError(f"usage: {BIKE_USAGE}")
+
+
+def _roster_today(session, now) -> str:
+    today = kampala_date(now)
+    rostered = session.execute(
+        select(Rider).where(Rider.active.is_(True), Rider.rotation_group.is_not(None)).order_by(Rider.bike_id)
+    ).scalars().all()  # fmt: skip
+    if not rostered:
+        return "Nobody is rostered yet. /roster PHONE EV-01 A"
+    fortnight_end = today + timedelta(days=13 - (today - get_settings().rotation_start).days % 14)
+    lines = [f"*Today, {today:%a %d %b}* (this rotation runs to {fortnight_end:%a %d %b})"]
+    for kind in (shifts.DAY, shifts.EVENING):
+        for rider in rostered:
+            slot = shifts.slot_for(rider, today)
+            if slot.kind == kind:
+                lines.append(f"{kind.capitalize()} {shifts.local_time(slot.start)}-{shifts.local_time(slot.end)} · "
+                             f"{shifts.bike_label(session, rider.bike_id) or 'no bike'} · {rider.name}")  # fmt: skip
+    nxt = fortnight_end + timedelta(days=1)
+    swaps = ", ".join(f"{r.name} → {shifts.rotation_kind(r.rotation_group, nxt)}" for r in rostered)
+    lines.append(f"\nFrom {nxt:%a %d %b}: {swaps}")
+    return "\n".join(lines)
+
+
+def cmd_roster(session, admin, args, event):
+    if not args:
+        return _roster_today(session, event.received_at)
+    rider = _rider_by_phone(session, args[0])
+    if len(args) >= 2 and args[1].lower() == "off":
+        rider.bike_id = rider.rotation_group = None
+        shifts.log(session, "roster_changed", event.received_at, rider=rider, actor="admin", actor_id=admin,
+                   group=None)  # fmt: skip
+        return f"{rider.name} is off the roster (can still work extra shifts)."
+    _need(args, 3, "/roster PHONE BIKE A|B  or  /roster PHONE off")
+    bike, group = _bike(session, args[1]), args[2].upper()
+    if group not in ROTATION_GROUPS:
+        raise CommandError("the group is A or B (A rides the day shift in the first fortnight)")
+    if not bike.active:
+        raise CommandError(f"{bike.code} is retired")
+    taken = session.execute(
+        select(Rider).where(Rider.bike_id == bike.id, Rider.rotation_group == group, Rider.id != rider.id,
+                            Rider.active.is_(True))
+    ).scalars().first()  # fmt: skip
+    if taken is not None:
+        raise CommandError(f"{taken.name} already has {bike.code} in group {group}. Move them first: "
+                           f"/roster {local_phone(taken.phone).replace(' ', '')} off")  # fmt: skip
+    rider.bike_id, rider.rotation_group = bike.id, group
+    shifts.log(session, "roster_changed", event.received_at, rider=rider, bike_id=bike.id, actor="admin",
+               actor_id=admin, group=group)  # fmt: skip
+    slot = shifts.slot_for(rider, kampala_date(event.received_at))
+    box(session).text(
+        rider.phone,
+        f"🗓️ You're on the roster: *{shifts.bike_label(session, bike.id)}*, {slot.kind} shift "
+        f"({shifts.local_time(slot.start)}-{shifts.local_time(slot.end)}) for this fortnight, then you swap. "
+        "Send any message when you arrive to start your shift.",
+        optional=True,
+    )
+    return f"{rider.name}: {bike.code}, group {group}. Today: {slot.kind} shift."
+
+
+def _day_arg(args, now):
+    today = kampala_date(now)
+    if not args or args[0].lower() == "today":
+        return today
+    if args[0].lower() == "yesterday":
+        return today - timedelta(days=1)
+    try:
+        return date.fromisoformat(args[0])
+    except ValueError:
+        raise CommandError("usage: /shifts  /shifts yesterday  /shifts 2026-12-01") from None
+
+
+def cmd_shifts(session, admin, args, event):
+    day = _day_arg(args, event.received_at)
+    rows = session.execute(select(Shift).where(Shift.day == day).order_by(Shift.started_at)).scalars().all()
+    lines = [f"*Shifts {day:%a %d %b}*"]
+    for shift in rows:
+        rider = session.get(Rider, shift.rider_id)
+        end = shifts.local_time(shift.ended_at) if shift.ended_at else "now"
+        end_at = shift.ended_at or event.received_at
+        delivered = session.execute(
+            select(func.count(OrderEvent.id)).where(
+                OrderEvent.actor == "rider", OrderEvent.actor_id == str(rider.id),
+                OrderEvent.to_status == S.DELIVERED, OrderEvent.kind == "transition",
+                OrderEvent.at >= shift.started_at, OrderEvent.at <= end_at,
+            )
+        ).scalar_one()  # fmt: skip
+        hours = (end_at - shift.started_at).total_seconds() / 3600
+        bike = shifts.bike_label(session, shift.bike_id)
+        facts = [
+            f"{rider.name} · {shift.kind}" + (f" · {bike}" if bike else ""),
+            f"   {shifts.local_time(shift.started_at)}-{end} ({hours:.1f} h)"
+            + (f" · {shift.late_minutes} min late" if shift.late_minutes else "")
+            + (f" · ended: {shift.end_reason}" if shift.end_reason else ""),
+            f"   check-in {'✅' if shifts.checked_in(session, rider, shift, shift.started_at) else '❌'}"
+            f" · {delivered} delivered"
+            + (f" · bike {'✅ received' if shifts.received(session, shift) else '❔ not confirmed'}"
+               f" / {'✅ handed back' if shifts.returned_since(session, shift) else '❔ not handed back'}"
+               if shift.bike_id else ""),
+        ]  # fmt: skip
+        lines.extend(facts)
+    no_shows = session.execute(
+        select(RiderEvent).where(RiderEvent.kind == "no_show", RiderEvent.data["key"].astext.startswith(day.isoformat()))
+    ).scalars().all()  # fmt: skip
+    for event_row in no_shows:
+        rider = session.get(Rider, event_row.rider_id)
+        started = any(s.rider_id == rider.id for s in rows)
+        lines.append(f"⚠️ {rider.name}: {'late start' if started else 'no-show'} ({event_row.data['key'].split(':')[1]} shift)")
+    if len(lines) == 1:
+        lines.append("No shifts.")
+    return "\n".join(lines)
+
+
+def cmd_checkin(session, admin, args, event):
+    _need(args, 2, "/checkin waive PHONE")
+    if args[0].lower() != "waive":
+        raise CommandError("usage: /checkin waive PHONE")
+    rider = _rider_by_phone(session, args[1])
+    rider.checkin_waived_on = kampala_date(event.received_at)
+    shifts.log(session, "check_in_waived", event.received_at, rider=rider, actor="admin", actor_id=admin)
+    return f"{rider.name} is excused from checking in today."
+
+
+def cmd_startshift(session, admin, args, event):
+    _need(args, 1, "/startshift PHONE")
+    rider = _rider_by_phone(session, args[0])
+    if not rider.active or rider.privacy_accepted_at is None:
+        raise CommandError(f"{rider.name} can't start yet (removed, or hasn't accepted the privacy notice)")
+    started = shifts.convert_to_slot(session, rider, event.received_at, force=True)
+    if started is None:
+        if shifts.open_shift(session, rider) is not None:
+            return f"{rider.name} is already on shift."
+        started = shifts.start_shift(session, rider, event.received_at, "admin", force_slot=True)
+    rider_bot.announce_start(session, rider, started, can_undo=False)
+    shift = started.shift
+    late = f", {shift.late_minutes} min late" if shift.late_minutes else ""
+    bike = shifts.bike_label(session, shift.bike_id)
+    return f"Started {rider.name}'s {shift.kind} shift" + (f" on {bike}" if bike else "") + f"{late}."
+
+
+def cmd_endshift(session, admin, args, event):
+    _need(args, 1, "/endshift PHONE")
+    rider = _rider_by_phone(session, args[0])
+    shift = shifts.open_shift(session, rider)
+    if shift is None and not rider.on_shift:
+        return f"{rider.name} isn't on shift."
+    shifts.end_shift(session, rider, shift, event.received_at, "admin", actor="admin", actor_id=admin)
+    box(session).text(rider.phone, "⚪ The office ended your shift.", optional=True)
+    if shift is not None and shift.bike_id and not shifts.returned_since(session, shift):
+        bike = session.get(Bike, shift.bike_id)
+        return (
+            f"{rider.name}'s shift ended. {bike.code} isn't recorded as handed back: if it's at the office, "
+            f"/bike back {bike.code}. Otherwise the bike alerts start in 15 minutes."
+        )
+    return f"{rider.name}'s shift ended."
 
 
 def cmd_merchants(session, admin, args, event):
@@ -441,6 +765,14 @@ COMMANDS: dict[str, Callable] = {
     "unlock": cmd_unlock,
     "riders": cmd_riders,
     "rider": cmd_rider,
+    "applications": cmd_applications,
+    "bikes": cmd_bikes,
+    "bike": cmd_bike,
+    "roster": cmd_roster,
+    "shifts": cmd_shifts,
+    "checkin": cmd_checkin,
+    "startshift": cmd_startshift,
+    "endshift": cmd_endshift,
     "merchants": cmd_merchants,
     "suspend": cmd_suspend,
     "activate": cmd_activate,

@@ -16,12 +16,13 @@ the customer of an open order, or anyone else.
 
 | Who | What they can do |
 | --- | --- |
-| Anyone new | Agree to the privacy notice and register a shop: name, owner, what they sell, daily volume, pickup pin and landmark. Then choose a plan |
+| Anyone new (rider) | Apply to ride (*Ride with us*, or send *rider*): name, permit, NIN, plate or "no own bike", where they live, a guarantor (name and phone), photos of permit, ID and LC1 letter, a selfie. See [Rider shifts and bikes](#rider-shifts-and-bikes) |
+| Anyone new (shop) | Agree to the privacy notice and register a shop: name, owner, what they sell, daily volume, pickup pin and landmark. Then choose a plan |
 | Pending merchant | Pay for the plan: a PIN prompt on their phone (`PAYMENTS_PROVIDER=pawapay`), or Mobile Money sent by hand with a reference and *I've paid*. See [Plan payments and EFRIS](#plan-payments-and-efris) |
 | Merchant | Menu (opens by itself once paid): book a delivery, my orders, cancel an order, my plan, buy or renew, tax details (optional TIN), help. The customer is picked from recent customers, shared as a contact card (📎 → Contact), or typed |
 | Customer | Shares the delivery location (that makes the order READY), adds directions, asks for status. Gets the 4-digit drop code and an arrival estimate (`app/eta.py`: straight-line distance, a road factor and boda speeds; a range, not live traffic) |
-| Rider | Accepts the privacy notice once, goes on and off shift, accepts job offers (first tap wins), sends a pickup photo, then a delivery photo and the customer's code; or reports a failed delivery |
-| Admin (`ADMIN_PHONES`) | Commands starting with `/`: approve hand payments, record EFRIS FDNs (`/fdn`, `/fiscal`), refunds, `/reconcile`, add riders (with permit, NIN and plate), assign, reschedule, cancel, unlock, suspend, data requests (`/mydata`, `/forget`). Send `/help` |
+| Rider | Accepts the privacy notice once; their message starts their shift (GPS check-in link, *Not working* to undo); confirms the bike they take and hands it back with photos and battery level; accepts job offers (first tap wins), sends a pickup photo, then a delivery photo and the customer's code; or reports a failed delivery |
+| Admin (`ADMIN_PHONES`) | Commands starting with `/`: approve hand payments, record EFRIS FDNs (`/fdn`, `/fiscal`), refunds, `/reconcile`, approve rider applications, bikes, the roster, `/shifts`, add riders (with permit, NIN and plate), assign, reschedule, cancel, unlock, suspend, data requests (`/mydata`, `/forget`). Send `/help` |
 
 **We only deliver.** The bots never ask about, collect or pass on money for the goods: payment
 is between the merchant and the customer. (The cash-on-delivery columns, cash handovers and payouts
@@ -69,6 +70,102 @@ EFRIS: an admin issues it on URA's portal and sends /fdn REF FDN CODE   (EFRIS_P
   `PAYMENTS_PROVIDER=pawapay` and `PAWAPAY_API_TOKEN`, and point the deposit and refund callback URLs
   at `<PUBLIC_BASE_URL>/webhooks/pawapay?k=<PAWAPAY_CALLBACK_TOKEN>`.
 
+## Plan renewals and thank-you drops
+
+- **Renewing early** (the same plan, with drops left) doesn't replace the current plan: the new one
+  is paid now and starts when the current plan ends, or as soon as its drops run out. Unused drops
+  never carry over. Switching to another plan starts it at once; the merchant is warned first that
+  the old plan's unused drops expire. Only one renewal can wait at a time. A refunded renewal that
+  hasn't started is simply dropped. Its receipt runs from when it starts.
+- **Thank-you drops (the give-back).** Renewing Monthly as Monthly (early, or within 3 days of it
+  ending) gives back part of last month's unused drops U: `R(U) = 32 × (1 − e^(−U/60))`, rounded down
+  (`plans.thank_you_drops`). Each extra unused drop earns less, R never exceeds U, and the most anyone
+  gets is 18 (for 53 unused). They're usable only on the **Tuesday, Thursday and Friday of the new
+  month's first week** (the first 7 Kampala days always hold one of each), opened in date order,
+  front-loaded, at most 11 a day (e.g. 7 back: 3, 2, 2). Ones not used carry to the next of those days,
+  and they're used before the paid drops. They expire after the last of the three and never roll over
+  again. On the morning of each bonus day (from 07:00), while some remain, the merchant is told how many
+  they can use today (with what carried over) and the next bonus day, or that today is the last.
+  Tune with `GIVEBACK_MAX`, `GIVEBACK_TAU`, `GIVEBACK_DAILY_CAP`, `BONUS_WEEKDAYS`.
+
+  | Unused | 2 | 10 | 20 | 30 | 53 |
+  | --- | --- | --- | --- | --- | --- |
+  | Given back | 1 | 4 | 9 | 12 | 18 |
+- **Reminders** (`app/renewals.py`, from the worker), each once per plan period, with a *Renew now*
+  button: drops running low (Daily: last drop, Weekly: 3, Monthly: 10), the plan ending soon (2 hours,
+  1 day, 3 days before) and the plan having ended (only within 7 days). None once a renewal is waiting.
+  Outside the 24-hour window they need `WHATSAPP_UPDATE_TEMPLATE`.
+
+## Rider shifts and bikes
+
+```
+applicant sends "rider" → privacy, name, permit, NIN, plate (or no own bike), home, guarantor, 4 photos → Submit
+  admins get a review link (/a/<id>?k=..., the photos and numbers) → /rider approve PHONE (or reject)
+office: /bike add EV-01 UFA123B SPIRO-ID, then /roster PHONE EV-01 A (and another rider on group B)
+rider's first message in their slot → shift starts (late minutes recorded), GPS check-in link,
+  "Not working" to undo, then "Bike is fine" / "Report a problem" for the bike they take
+"Go off shift" → photos of the bike (2+) → battery % → handed back, shift ends
+```
+
+- **The day** runs 07:00-21:00 (Kampala), split at 14:00 into a day and an evening shift. Each bike
+  has a group A and a group B rider; A rides days for the first fortnight from `ROTATION_START`,
+  then they swap every 14 days. Riders not on the roster work *extra* shifts without a company bike.
+- **Starting by message.** A rostered rider's message starts their shift from 30 minutes before it
+  until the **collection deadline**: 08:30 for the day shift, 15:30 for the evening shift. Arriving
+  after 07:00 / 14:00 is allowed but recorded as late. After the deadline a message no longer starts
+  the shift or gives out the bike: the rider is told to call the office, and only `/startshift PHONE`
+  can still start it. Riders who are not rostered start shifts by message during working hours. Never in quiet hours (21:00-07:00), and not again
+  in a slot the rider ended themselves (the *Go on shift* button always works). A rider who taps
+  *Not working* in their slot is reported to the office.
+- **Check-in.** Every shift start sends a one-time link (`/c/<token>`, valid 3 hours) that reads the
+  phone's GPS once. `CHECKIN_MODE=soft` (default) only asks; `strict` holds back new job offers until
+  the rider has checked in. `/checkin waive PHONE` excuses a rider for the day. Browsers only share
+  location with HTTPS pages, so `PUBLIC_BASE_URL` must be https.
+- **When the bike is still out** at the start of the next shift (the previous rider is on leeway, or
+  never handed it back), the incoming rider's shift starts on time but **on hold**: no job offers. The
+  moment the bike is handed back (by the rider, or `/bike back`), they're told and asked to check it;
+  offers start once they have. Their collection deadline is 90 min after the bike was back (none while
+  it's out), and lateness counts from then too.
+- **After each delivery** the customer confirms, the rider is offered the waiting job nearest to where
+  they delivered, until the last 30 minutes of their shift; then they're told to bring the bike back.
+  A delivery finished after the shift ended tells them the time the bike is due back.
+- **Offers** go only to riders on shift who may take work: checked in (strict mode), and not in the
+  last 30 minutes of a rostered shift. A Gold/Monthly merchant's priority riders come first when
+  they're on shift (with the rotation, often they aren't).
+- **The worker watches** every 30 s: a reminder 30 min before a rostered shift, a last call to the
+  rider 30 min before the collection deadline, a no-show alert to admins at the deadline, a check-in
+  reminder after 5 min, closing shifts idle for 2 hours (a rostered shift only after its scheduled
+  end: waiting at the office is work) or left open after 21:00 (at the last activity, not the clock), and a nudge to hand the bike back
+  15 min after the shift ended. A bike can still be handed back after its shift was closed.
+- **A bike not handed back.** A bike is with the rider of its latest shift until it is handed back
+  (by the rider on WhatsApp, or by the office with `/bike back EV-01 [battery%]`). It is due back 15 min
+  after the shift's end (14:15, 21:15), or when the office ended the shift. A rider **still delivering**
+  then gets leeway: they're told to finish and bring the bike back within **1 hour of the customer's
+  code** (or of the delivery failing), and the alerts wait, for at most 2 hours past the shift's end.
+  From the deadline: the rider is told and admins informed; +15 min admins are told to call the rider
+  and their guarantor; +45 min admins get **"possibly missing"** with everything Spiro and the police
+  need: name, NIN, permit, home, guarantor, last check-in location, the application's photos, and
+  "call Spiro on `SPIRO_EMERGENCY_PHONE` to lock bike `<Spiro ID>`". The next rider starting on a bike
+  that was never handed back is told, and so is the office. `/bikes` shows who has each bike now.
+  Spiro bikes have GPS and can be locked remotely by Spiro; there is no public API, so for now this is a
+  phone call (see [Spiro](#spiro)).
+- **The trail.** `rider_events` is append-only (a database trigger): every shift start and end, check-in,
+  bike receive and return, reminder, no-show, application and roster change, with ids only. It is
+  what the admin dashboard will read.
+- **Admin commands:** `/applications`, `/rider approve|reject`, `/bike remove`,
+  `/bikes` (who has each bike), `/bike add CODE PLATE SPIRO-ID`, `/bike back CODE [battery%]`,
+  `/roster` (today and the next swap), `/roster PHONE BIKE A|B`, `/roster PHONE off`,
+  `/shifts [yesterday|DATE]` (hours, lateness, check-in, deliveries, bike handovers, no-shows),
+  `/checkin waive PHONE`, `/startshift PHONE`, `/endshift PHONE`.
+
+### Spiro
+
+Spiro's bikes and batteries carry GPS, and Spiro's command centre can locate, time-fence and lock a bike.
+Ask Spiro for: fleet dashboard access; a time-fence putting the bikes to sleep overnight (e.g. 21:30-06:30);
+swaps charged only to the company wallet; their 24-hour number for a stolen bike (`SPIRO_EMERGENCY_PHONE`);
+and whether fleet owners get an API or webhooks. With an API, `/locate` and `/lock` commands and automatic
+swap logging can be added behind a small connector, the way pawaPay plugs in.
+
 ## Privacy
 
 - **Notice:** `GET /privacy` (from `app/templates/privacy.html`). Shops agree when they tap
@@ -78,6 +175,8 @@ EFRIS: an admin issues it on URA's portal and sends /fdn REF FDN CODE   (EFRIS_P
 - **Clean-up:** daily, the worker deletes customers' pins, directions, rider notes and parcel photos
   of orders closed more than `DATA_RETENTION_DAYS` (90) ago, and blanks stored raw messages, alert
   details and conversation state of the same age. Receipts and payment records are kept.
+  Riders' exact check-in locations are rounded to about 1 km after `CHECKIN_EXACT_DAYS` (14), and
+  turned-down rider applications (with their ID photos) are deleted after `DATA_RETENTION_DAYS`.
 - **Requests:** `/mydata PHONE` lists what we hold; `/forget PHONE` deletes it (refused while a
   delivery is in progress). Receipts are sealed and kept, as financial records.
 
@@ -155,6 +254,15 @@ git-ignored.
 | `EFRIS_ALERT_HOURS` | Alert admins when an FDN has waited this long (default 12; URA allows 24) |
 | `DATA_RETENTION_DAYS` | Days after an order closes before its personal data is deleted (default 90, minimum 7) |
 | `PRIVACY_CONTACT` | Contact shown in the privacy notice (defaults to `COMPANY_PHONE`) |
+| `CHECKIN_EXACT_DAYS` | Days riders' exact check-in locations are kept before rounding to ~1 km (default 14) |
+| `SHIFT_DAY_START_HOUR`, `SHIFT_CHANGE_HOUR`, `SHIFT_DAY_END_HOUR` | The working day and its split, Kampala hours (default 7, 14, 21) |
+| `ROTATION_START` | The Monday group A starts a fortnight of day shifts (default 2026-11-30) |
+| `SHIFT_EARLY_MINUTES` | A message starts a rostered shift this early (default 30) |
+| `SHIFT_COLLECT_MINUTES` | The latest to collect the bike, after the shift's start (default 90: 08:30 and 15:30) |
+| `SHIFT_IDLE_HOURS` | Close a shift after this long without activity (default 2) |
+| `SHIFT_LAST_OFFER_MINUTES` | No new offers this close to the end of a rostered shift (default 30) |
+| `SPIRO_EMERGENCY_PHONE` | Spiro's number for a stolen bike, shown in the "possibly missing" alert |
+| `CHECKIN_MODE` | `soft` (default: ask) or `strict` (no new offers until checked in) |
 
 The app refuses to start when:
 
@@ -231,18 +339,22 @@ Also open:
 | File | Job |
 | --- | --- |
 | `app/orders.py` | `create_order()` and `transition()`: the only ways to set an order's status |
-| `app/plans.py` | Plan catalogue, drop accounting, plan purchase requests, `approve_plan_request()` |
+| `app/plans.py` | Plan catalogue, drop accounting, plan purchase requests, `approve_plan_request()`, early renewals (`start_or_queue()`, `roll_over()`) and thank-you drops |
+| `app/renewals.py` | Starting renewals paid early, and the reminders to renew |
 | `app/billing.py` | Plan payments end to end: pawaPay deposits, EFRIS documents (`record_fdn()`), refunds, `reconcile()` and the daily summary |
 | `app/payments/` | The gateway protocol, the pawaPay v2 client, the `/webhooks/pawapay` callback, and a fake for tests |
 | `app/efris.py` | EFRIS providers: `manual` (admins type the FDN) and `fake`; where a URA or integrator connection plugs in |
 | `app/privacy.py` | The `/privacy` page, the data clean-up, `/mydata` and `/forget` |
-| `app/worker.py` | `python -m app.worker`: payment checks, EFRIS retries and alerts every 30 s; the daily check and clean-up |
+| `app/shifts.py` | The roster and rotation, starting and ending shifts, check-ins, bike returns and receives, the worker's `watch()`, the `rider_events` trail |
+| `app/checkin.py` | `GET/POST /c/<token>`: the GPS check-in page |
+| `app/riders.py` | Rider applications, approval, and the admin review page `/a/<id>` |
+| `app/worker.py` | `python -m app.worker`: payment checks, EFRIS retries and alerts, the shift watch every 30 s; the daily check and clean-up |
 | `app/receipts.py` | `issue_receipt()`, the hash chain, cash handovers, payouts, the receipt page |
 | `app/webhooks.py` | `POST /webhooks/whatsapp`: verify, store, de-duplicate, normalize, route |
 | `app/cloud_api_adapter.py`, `app/events.py` | Cloud API payload to normalized events |
 | `app/kapso_adapter.py` | Kapso's own webhook format (v2) to the same events. Inbound messages reuse the Cloud API message reader; `kapso.direction` decides message vs status, because Kapso marks inbound messages `status: delivered` |
 | `app/router.py` | Phone to role to bot, admin commands, `/as`, and `in_free_window()` |
-| `app/bots/` | The bots: `merchant.py` (onboarding, plans, booking), `customer.py`, `rider.py`, `admin.py`, and `effects.py`, which turns the state machine's side effects into messages |
+| `app/bots/` | The bots: `merchant.py` (onboarding, plans, booking), `apply.py` (rider applications), `customer.py`, `rider.py`, `admin.py`, and `effects.py`, which turns the state machine's side effects into messages |
 | `app/messaging.py` | The outbox, sending after commit, the 24-hour window and templates, saving photos |
 | `app/whatsapp/` | Provider protocol, the one Cloud API client, signature verifiers, the fake |
 

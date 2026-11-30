@@ -380,7 +380,8 @@ def test_as_lets_one_admin_phone_play_every_part(session):
     pin(session, ADMIN)
     assert order.status == S.READY
     say(session, ADMIN, "/as rider")
-    assert ("r:on", "Go on shift") in buttons(say(session, ADMIN, "hi"), ADMIN)
+    # In working hours a rider's message starts their shift (and offers to undo it).
+    assert ("r:notworking", "Not working") in buttons(say(session, ADMIN, "hi"), ADMIN)
     say(session, ADMIN, "/as auto")
     assert "m:book" in rows(say(session, ADMIN, "hi"), ADMIN)
 

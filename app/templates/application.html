@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Rider application · {{ company }}</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #111; background: #fff;
+         max-width: 40rem; margin: 0 auto; padding: 1.25rem 1rem 2rem; line-height: 1.5; }
+  h1 { font-size: 1.3rem; margin: 0 0 .75rem; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 1.25rem; }
+  th, td { text-align: left; padding: .4rem .5rem .4rem 0; border-bottom: 1px solid #ddd; vertical-align: top; }
+  th { width: 9rem; font-weight: 600; }
+  figure { margin: 0 0 1.25rem; }
+  figcaption { font-weight: 600; margin-bottom: .35rem; }
+  img { max-width: 100%; border: 1px solid #ddd; border-radius: .4rem; }
+  code { background: #f2f2f2; padding: .1rem .3rem; border-radius: .25rem; }
+  .muted { color: #555; font-size: .875rem; }
+</style>
+</head>
+<body>
+<h1>Rider application #{{ app.id }}</h1>
+<table>
+  <tr><th scope="row">Status</th><td>{{ app.status }}{% if decided %} · {{ decided }}{% endif %}{% if app.reason %} · {{ app.reason }}{% endif %}</td></tr>
+  <tr><th scope="row">Name</th><td>{{ app.name }}</td></tr>
+  <tr><th scope="row">Phone</th><td>{{ app.phone }}</td></tr>
+  <tr><th scope="row">Driving permit</th><td>{{ app.permit_number or "-" }}</td></tr>
+  <tr><th scope="row">NIN</th><td>{{ app.national_id or "-" }}</td></tr>
+  <tr><th scope="row">Number plate</th><td>{{ app.plate or "none (will ride a company bike)" }}</td></tr>
+  <tr><th scope="row">Lives in</th><td>{{ app.home_area or "-" }}</td></tr>
+  <tr><th scope="row">Guarantor</th><td>{{ app.guarantor_name or "-" }}{% if app.guarantor_phone %} · {{ app.guarantor_phone }}{% endif %}</td></tr>
+  <tr><th scope="row">Applied</th><td>{{ submitted }}</td></tr>
+</table>
+{% for kind, label in photos %}
+<figure>
+  <figcaption>{{ label }}</figcaption>
+  <img src="/a/{{ app.id }}/photo/{{ kind }}?k={{ k }}" alt="{{ label }} sent by the applicant">
+</figure>
+{% else %}
+<p class="muted">No photos are stored for this application.</p>
+{% endfor %}
+{% if app.status == "SUBMITTED" %}
+<p>Check the numbers match the photos, the selfie matches the ID and the LC1 letter names this person, and call
+the guarantor. Then reply on WhatsApp:<br>
+<code>/rider approve {{ app.phone }}</code> or <code>/rider reject {{ app.phone }} reason</code></p>
+{% endif %}
+</body>
+</html>

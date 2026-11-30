@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Check in · {{ company }}</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #111; background: #fff;
+         max-width: 28rem; margin: 0 auto; padding: 2rem 1rem; line-height: 1.5; text-align: center; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  p { margin: .5rem 0 1rem; }
+  button { font: inherit; font-size: 1.15rem; font-weight: 600; padding: .9rem 1.5rem; width: 100%;
+           border: 0; border-radius: .6rem; background: #0a7c3e; color: #fff; }
+  button[disabled] { background: #888; }
+  .msg { min-height: 3rem; font-weight: 600; }
+  .ok { color: #0a7c3e; } .err { color: #b00020; }
+  .muted { color: #555; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>📍 Check in</h1>
+{% if state == "done" %}
+  <p class="msg ok">You've already checked in with this link. ✅</p>
+{% elif state == "expired" %}
+  <p class="msg err">This link has expired. Send any message to {{ company }} on WhatsApp for a new one.</p>
+{% else %}
+  <p>Tap the button, then tap <strong>Allow</strong> when your phone asks for your location.</p>
+  <button id="go" type="button">Check in now</button>
+  <p id="msg" class="msg" role="status"></p>
+  <p class="muted">Your location is read once, now. Nothing runs in the background.</p>
+  <script>
+    (function () {
+      var button = document.getElementById("go"), msg = document.getElementById("msg");
+      function say(text, cls) { msg.textContent = text; msg.className = "msg " + (cls || ""); }
+      function fail(text) { say(text, "err"); button.disabled = false; button.textContent = "Try again"; }
+      button.addEventListener("click", function () {
+        if (!navigator.geolocation) { fail("This browser can't share your location. Open the link in Chrome."); return; }
+        button.disabled = true; say("Finding your location…");
+        navigator.geolocation.getCurrentPosition(function (pos) {
+          fetch(window.location.pathname, {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy})
+          }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (body) {
+            if (body.ok) { say("Checked in ✅ You can go back to WhatsApp.", "ok"); button.hidden = true; }
+            else if (body.error === "already_done") { say("You've already checked in. ✅", "ok"); button.hidden = true; }
+            else if (body.error === "expired") { fail("This link has expired. Send any message on WhatsApp for a new one."); button.hidden = true; }
+            else { fail("Something went wrong. Please try again."); }
+          }).catch(function () { fail("No connection. Check your data and try again."); });
+        }, function (err) {
+          if (err.code === 1) { fail("Location is blocked. Allow location for this site in your browser settings, then try again."); }
+          else { fail("Couldn't find your location. Turn on GPS (Location) and try again outside."); }
+        }, {enableHighAccuracy: true, timeout: 20000, maximumAge: 0});
+      });
+    })();
+  </script>
+{% endif %}
+</body>
+</html>
