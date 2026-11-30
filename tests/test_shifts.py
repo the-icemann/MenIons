@@ -445,7 +445,7 @@ def test_ending_a_bike_shift_without_handover_alerts_the_office(session):
     assert not rider.on_shift
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 09:15"))  # the ladder counts from when the office ended it
-    assert "hasn't handed back EV-01 (UFA123B) yet (due 09:00)" in body(take_outbox(session), ADMIN)
+    assert "hasn't handed back EV-01 (UFA123B) yet (due back 09:15)" in body(take_outbox(session), ADMIN)
 
 
 # --- Admin commands ----------------------------------------------------------------------------
@@ -554,15 +554,15 @@ def test_the_escalation_ladder_for_a_bike_not_handed_back(session, client, monke
     shifts.watch(session, kla(f"{DAY1} 14:15"))
     out = take_outbox(session)
     assert ("r:off", "Hand over bike") in buttons(out, rider.phone)
-    assert "hasn't handed back EV-01 (UFA123B) yet (due 14:00)" in body(out, ADMIN)
+    assert "hasn't handed back EV-01 (UFA123B) yet (due back 14:15)" in body(out, ADMIN)
     shifts.watch(session, kla(f"{DAY1} 14:30"))
     out = body(take_outbox(session), ADMIN)
-    assert "30 min late back. Call Musa K now" in out and "guarantor Nakato Sarah, 0701 234567" in out
+    assert "15 min late back. Call Musa K now" in out and "guarantor Nakato Sarah, 0701 234567" in out
     shifts.watch(session, kla(f"{DAY1} 14:45"))
     assert take_outbox(session) == []
     shifts.watch(session, kla(f"{DAY1} 15:00"))
     report = body(take_outbox(session), ADMIN)
-    assert "EV-01 (UFA123B) POSSIBLY MISSING: not handed back 60 min after the shift ended (14:00)" in report
+    assert "POSSIBLY MISSING: not handed back 45 min after it was due (14:15; the shift ended 14:00)" in report
     assert "NIN CM90001234ABCD" in report and "Lives in: Kisugu, Makindye" in report
     assert "Last check-in: 07:02 at https://maps.google.com/?q=0.3136,32.5811" in report
     assert "Call Spiro on 0800 123 456 to locate and lock it: Spiro bike ID SPR-UG-0042" in report
@@ -582,11 +582,20 @@ def test_the_ladder_waits_while_the_rider_is_still_delivering(session):
     say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
     order = advance(session, book(session, make_merchant(session)), rider, S.PICKED_UP, at=kla(f"{DAY1} 13:20"))
     take_outbox(session)
+    shifts.watch(session, kla(f"{DAY1} 14:15"))  # still delivering at the end of the shift: leeway
+    out = take_outbox(session)
+    assert f"Finish {order.code}, then bring EV-01 (UFA123B) back to the office within 1 hour" in body(out, rider.phone)
+    assert f"still delivering {order.code} after their shift" in body(out, ADMIN)
     shifts.watch(session, kla(f"{DAY1} 15:30"))
+    assert take_outbox(session) == []
+    advance(session, order, rider, S.DELIVERED, at=kla(f"{DAY1} 15:40"))  # the customer's code
+    shifts.watch(session, kla(f"{DAY1} 16:39"))
     assert "handed back" not in body(take_outbox(session))
-    advance(session, order, rider, S.DELIVERED, at=kla(f"{DAY1} 15:40"))
-    shifts.watch(session, kla(f"{DAY1} 15:41"))
-    assert "POSSIBLY MISSING" in body(take_outbox(session), ADMIN)  # all steps due at once now
+    shifts.watch(session, kla(f"{DAY1} 16:40"))  # an hour after the delivery
+    assert "yet (due back 16:40)" in body(take_outbox(session), ADMIN)
+    shifts.watch(session, kla(f"{DAY1} 17:25"))
+    out = body(take_outbox(session), ADMIN)
+    assert "45 min after it was due (16:40; the shift ended 14:00)" in out
 
 
 def test_the_next_rider_is_warned_when_the_bike_was_never_handed_back(session):
@@ -623,7 +632,7 @@ def test_a_shift_the_system_closes_is_overdue_from_its_scheduled_end_not_the_las
     assert "POSSIBLY MISSING" not in out and "Call Musa K" not in out
     shifts.watch(session, kla(f"{DAY1} 14:15"))
     out = body(take_outbox(session), ADMIN)
-    assert "hasn't handed back EV-01 (UFA123B) yet (due 14:00)" in out and "POSSIBLY MISSING" not in out
+    assert "hasn't handed back EV-01 (UFA123B) yet (due back 14:15)" in out and "POSSIBLY MISSING" not in out
 
 
 def test_an_extra_shift_becomes_the_rostered_one_when_the_slot_opens(session):
@@ -693,3 +702,128 @@ def test_a_stuck_delivery_pauses_the_bike_alerts_for_two_hours_at_most(session):
     shifts.watch(session, kla(f"{DAY1} 23:00"))
     out = body(take_outbox(session), ADMIN)
     assert "POSSIBLY MISSING" in out and f"still shows {order.code} in progress" in out
+
+
+# --- After a delivery ---------------------------------------------------------------------------
+
+
+def _deliver_by_bot(session, rider, order, at):
+    """Pickup and delivery through the rider bot, as the rider would."""
+    tap(session, rider.phone, f"pu:{order.id}", at)
+    photo(session, rider.phone, at)
+    tap(session, rider.phone, f"dl:{order.id}", at)
+    photo(session, rider.phone, at)
+    return say(session, rider.phone, order.drop_code, at)
+
+
+def test_after_a_delivery_the_rider_is_offered_the_nearest_waiting_job(session):
+    from app.models import Merchant
+
+    rider = make_rider(session, on_shift=False)
+    say(session, rider.phone, "hi", kla(f"{DAY1} 09:00"))
+    near = make_merchant(session, shop_name="Near Shop", pickup_lat=0.3140, pickup_lng=32.5815)
+    far = make_merchant(session, shop_name="Far Shop", pickup_lat=0.4000, pickup_lng=32.7000)
+    first = advance(session, book(session, near), rider, S.ASSIGNED, at=kla(f"{DAY1} 09:05"))
+    first.drop_lat, first.drop_lng = 0.3136, 32.5811
+    far_job = advance(session, book(session, far), rider, S.READY, at=kla(f"{DAY1} 09:06"))
+    near_job = advance(session, book(session, near), rider, S.READY, at=kla(f"{DAY1} 09:07"))
+    assert isinstance(near, Merchant) and far_job.id < near_job.id
+    out = _deliver_by_bot(session, rider, first, kla(f"{DAY1} 09:30"))
+    assert "delivered. Well done" in body(out, rider.phone)
+    assert f"Next job nearby: {near_job.code}" in body(out, rider.phone)
+    assert (f"acc:{near_job.id}", "Accept job") in buttons(out, rider.phone)
+
+
+def test_no_next_job_in_the_last_half_hour_but_a_reminder_to_bring_the_bike(session):
+    rider = rostered(session, make_bike(session), "A")
+    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    order = advance(session, book(session, make_merchant(session)), rider, S.ASSIGNED, at=kla(f"{DAY1} 13:00"))
+    advance(session, book(session, make_merchant(session)), rider, S.READY, at=kla(f"{DAY1} 13:01"))
+    out = _deliver_by_bot(session, rider, order, kla(f"{DAY1} 13:40"))
+    assert "That was your last job" in body(out, rider.phone)
+    assert "Bring EV-01 (UFA123B) back to the office at 14:00" in body(out, rider.phone)
+    assert "Next job" not in body(out, rider.phone)
+
+
+def test_a_delivery_finished_after_the_shift_tells_the_rider_when_the_bike_is_due(session):
+    rider = rostered(session, make_bike(session), "A")
+    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    order = advance(session, book(session, make_merchant(session)), rider, S.ASSIGNED, at=kla(f"{DAY1} 13:25"))
+    out = _deliver_by_bot(session, rider, order, kla(f"{DAY1} 14:20"))
+    assert "Your shift ended at 14:00. Please bring EV-01 (UFA123B) back to the office by *15:20*" in body(
+        out, rider.phone
+    )
+    assert "with Musa K, shift over, due back by 15:20" in body(say(session, ADMIN, "/bikes", kla(f"{DAY1} 14:30")))
+
+
+# --- The next rider while the bike is still out ----------------------------------------------------
+
+
+def _day_rider_still_out(session):
+    """Musa (day) is still delivering at 14:00; Okello (evening) arrives for EV-01."""
+    bike = make_bike(session)
+    musa, okello = rostered(session, bike, "A"), rostered(session, bike, "B", name="Okello P")
+    say(session, musa.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, musa.phone, "r:bike_ok", kla(f"{DAY1} 07:01"))
+    order = advance(session, book(session, make_merchant(session)), musa, S.PICKED_UP, at=kla(f"{DAY1} 13:20"))
+    return bike, musa, okello, order
+
+
+def test_the_next_rider_is_on_hold_without_offers_until_the_bike_is_back_and_checked(session, monkeypatch):
+    bike, musa, okello, order = _day_rider_still_out(session)
+    take_outbox(session)
+    shifts.watch(session, kla(f"{DAY1} 13:30"))
+    assert "Collect EV-01 (UFA123B) by 15:30" in body(take_outbox(session), okello.phone)  # the usual reminder
+
+    out = say(session, okello.phone, "here", kla(f"{DAY1} 14:00"))
+    shift = open_shift(session, okello)
+    assert shift.kind == "evening" and shift.late_minutes == 0  # on time
+    assert "job offers start once you have the bike" in body(out, okello.phone)
+    assert not shifts.can_get_offers(session, okello, kla(f"{DAY1} 14:05"))
+    assert "Waiting for EV-01 (UFA123B) to be handed back" in body(
+        tap(session, okello.phone, "r:open", kla(f"{DAY1} 14:05"))
+    )
+    assert "Waiting for" in body(tap(session, okello.phone, "r:bike_ok", kla(f"{DAY1} 14:06")))  # can't confirm yet
+
+    # Musa delivers at 15:00, hands the bike back at 15:40: Okello is told and checks it.
+    advance(session, order, musa, S.DELIVERED, at=kla(f"{DAY1} 15:00"))
+    tap(session, musa.phone, "r:off", kla(f"{DAY1} 15:38"))
+    photo(session, musa.phone, kla(f"{DAY1} 15:39"))
+    photo(session, musa.phone, kla(f"{DAY1} 15:39"))
+    tap(session, musa.phone, "r:photos_done", kla(f"{DAY1} 15:40"))
+    out = say(session, musa.phone, "45", kla(f"{DAY1} 15:40"))
+    assert "It's back. 🛵 Your bike this shift" in body(out, okello.phone)
+    assert "Last handed back by Musa K at 15:40, battery 45%" in body(out, okello.phone)
+    assert ("r:bike_ok", "✅ Bike is fine") in buttons(out, okello.phone)
+    assert not shifts.can_get_offers(session, okello, kla(f"{DAY1} 15:41"))  # check it first
+    tap(session, okello.phone, "r:bike_ok", kla(f"{DAY1} 15:42"))
+    assert shifts.can_get_offers(session, okello, kla(f"{DAY1} 15:43"))
+    # And no no-show anywhere.
+    take_outbox(session)
+    shifts.watch(session, kla(f"{DAY1} 15:45"))
+    assert "No-show" not in body(take_outbox(session), ADMIN)
+
+
+def test_the_collection_deadline_waits_for_the_bike(session):
+    bike, musa, okello, order = _day_rider_still_out(session)
+    take_outbox(session)
+    shifts.watch(session, kla(f"{DAY1} 15:31"))  # usual deadline passed, but the bike is still out
+    out = take_outbox(session)
+    assert "No-show" not in body(out, ADMIN) and "latest to collect" not in body(out, okello.phone)
+    advance(session, order, musa, S.DELIVERED, at=kla(f"{DAY1} 15:50"))
+    say(session, ADMIN, "/bike back EV-01 40", kla(f"{DAY1} 16:00"))  # the office records it
+    shifts.watch(session, kla(f"{DAY1} 17:00"))
+    assert "latest to collect EV-01 (UFA123B) is 17:30" in body(take_outbox(session), okello.phone)
+    shifts.watch(session, kla(f"{DAY1} 17:30"))
+    assert "didn't collect EV-01 (UFA123B) for the evening shift by 17:30" in body(take_outbox(session), ADMIN)
+
+
+def test_coming_late_because_the_bike_was_out_isnt_refused(session):
+    bike, musa, okello, order = _day_rider_still_out(session)
+    advance(session, order, musa, S.DELIVERED, at=kla(f"{DAY1} 15:30"))
+    say(session, ADMIN, "/bike back EV-01 40", kla(f"{DAY1} 15:45"))
+    out = say(session, okello.phone, "I'm here now", kla(f"{DAY1} 16:30"))  # after 15:30, before 17:15
+    shift = open_shift(session, okello)
+    assert shift is not None and shift.bike_id == bike.id
+    assert shift.late_minutes == 45  # counted from 15:45, when the bike was back
+    assert ("r:bike_ok", "✅ Bike is fine") in buttons(out, okello.phone)

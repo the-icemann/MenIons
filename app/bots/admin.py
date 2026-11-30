@@ -477,7 +477,10 @@ def _custody(session, bike: Bike, now) -> str:
     rider = session.get(Rider, shift.rider_id)
     due = shifts.return_due(shift)
     if due is not None and now >= due:
-        return f"⚠️ NOT HANDED BACK by {rider.name} (due {when(due)})"
+        deadline = shifts.return_deadline(session, shift)
+        if now < deadline:
+            return f"with {rider.name}, shift over, due back by {shifts.local_time(deadline)}"
+        return f"⚠️ NOT HANDED BACK by {rider.name} (due {when(deadline)})"
     return f"with {rider.name} since {shifts.local_time(shift.started_at)} ({shift.kind} shift)"
 
 
@@ -533,6 +536,7 @@ def cmd_bike(session, admin, args, event):
         at = event.received_at
         shifts.record_return(session, rider, shift, at, [], battery, note="recorded by the office", actor="admin",
                              actor_id=admin)  # fmt: skip
+        rider_bot.bike_is_back(session, bike.id)
         if shift.ended_at is None:
             shifts.end_shift(session, rider, shift, at, "handover", actor="admin", actor_id=admin)
             box(session).text(rider.phone, f"✅ The office recorded {bike.code} as handed back. ⚪ You're off shift.",

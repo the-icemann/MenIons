@@ -121,6 +121,14 @@ rider's first message in their slot → shift starts (late minutes recorded), GP
   phone's GPS once. `CHECKIN_MODE=soft` (default) only asks; `strict` holds back new job offers until
   the rider has checked in. `/checkin waive PHONE` excuses a rider for the day. Browsers only share
   location with HTTPS pages, so `PUBLIC_BASE_URL` must be https.
+- **When the bike is still out** at the start of the next shift (the previous rider is on leeway, or
+  never handed it back), the incoming rider's shift starts on time but **on hold**: no job offers. The
+  moment the bike is handed back (by the rider, or `/bike back`), they're told and asked to check it;
+  offers start once they have. Their collection deadline is 90 min after the bike was back (none while
+  it's out), and lateness counts from then too.
+- **After each delivery** the customer confirms, the rider is offered the waiting job nearest to where
+  they delivered, until the last 30 minutes of their shift; then they're told to bring the bike back.
+  A delivery finished after the shift ended tells them the time the bike is due back.
 - **Offers** go only to riders on shift who may take work: checked in (strict mode), and not in the
   last 30 minutes of a rostered shift. A Gold/Monthly merchant's priority riders come first when
   they're on shift (with the rotation, often they aren't).
@@ -130,10 +138,12 @@ rider's first message in their slot → shift starts (late minutes recorded), GP
   end: waiting at the office is work) or left open after 21:00 (at the last activity, not the clock), and a nudge to hand the bike back
   15 min after the shift ended. A bike can still be handed back after its shift was closed.
 - **A bike not handed back.** A bike is with the rider of its latest shift until it is handed back
-  (by the rider on WhatsApp, or by the office with `/bike back EV-01 [battery%]`). After the shift's
-  end (or when the office ended it), while the rider has no delivery in progress:
-  +15 min the rider is told to bring it back and admins are told; +30 min admins are told to call the
-  rider and their guarantor; +60 min admins get **"possibly missing"** with everything Spiro and the police
+  (by the rider on WhatsApp, or by the office with `/bike back EV-01 [battery%]`). It is due back 15 min
+  after the shift's end (14:15, 21:15), or when the office ended the shift. A rider **still delivering**
+  then gets leeway: they're told to finish and bring the bike back within **1 hour of the customer's
+  code** (or of the delivery failing), and the alerts wait, for at most 2 hours past the shift's end.
+  From the deadline: the rider is told and admins informed; +15 min admins are told to call the rider
+  and their guarantor; +45 min admins get **"possibly missing"** with everything Spiro and the police
   need: name, NIN, permit, home, guarantor, last check-in location, the application's photos, and
   "call Spiro on `SPIRO_EMERGENCY_PHONE` to lock bike `<Spiro ID>`". The next rider starting on a bike
   that was never handed back is told, and so is the office. `/bikes` shows who has each bike now.

@@ -11,9 +11,9 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import orders, shifts
+from app import eta, orders, shifts
 from app.bots import effects
-from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, short, step_of, text_of
+from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, maps_link, short, step_of, text_of
 from app.events import InboundEvent, MediaReceived
 from app.messaging import save_media
 from app.models import Conversation, Media, Merchant, Order, OrderStatus, Rider
@@ -89,6 +89,11 @@ def _no_jobs_reason(session: Session, rider: Rider, at) -> str:
     shift = shifts.open_shift(session, rider)
     if shift is None:
         return "📍 Tap *Go on shift* and check in first to see and take jobs."
+    if shifts.waiting_for_bike(session, shift):
+        bike = shifts.bike_label(session, shift.bike_id)
+        if shifts.held_by_other(session, shift) is not None:
+            return f"🛵 Waiting for {bike} to be handed back. We'll message you when it's here."
+        return f"🛵 Check {bike} over first: tap *Bike is fine* or *Report a problem*."
     if not shifts.checked_in(session, rider, shift, at):
         return "📍 Check in first (the link we sent you) to see and take jobs."
     return "Your shift is nearly over, so no new jobs. Finish what you have."
@@ -218,6 +223,62 @@ def _code_step(session: Session, event: InboundEvent, conversation: Conversation
     clear(conversation)
     show_menu(session, conversation, rider, f"🎉 {order.code} delivered. Well done!")
     effects.run(session, side_effects, actor_phone=phone)
+    _after_delivery(session, rider, order, event.received_at, failed=False)
+
+
+def _nearest_ready(session: Session, after: Order) -> Order | None:
+    """The waiting job whose pickup is nearest to where `after` was delivered."""
+    ready = session.execute(select(Order).where(Order.status == S.READY).order_by(Order.id).limit(30)).scalars().all()
+
+    def distance(order: Order) -> float:
+        shop = session.get(Merchant, order.merchant_id)
+        if None in (after.drop_lat, after.drop_lng, shop.pickup_lat, shop.pickup_lng):
+            return float("inf")
+        return eta.distance_km(after.drop_lat, after.drop_lng, shop.pickup_lat, shop.pickup_lng)
+
+    return min(ready, key=distance, default=None)
+
+
+def _after_delivery(session: Session, rider: Rider, order: Order, at, *, failed: bool) -> None:
+    """Once the customer confirms (or the delivery fails): after the shift has ended, when the
+    bike is due back; otherwise the nearest waiting job, while the rider may still take jobs."""
+    out = box(session)
+    bike_shift = shifts.unreturned_shift(session, rider, at)
+    due = shifts.return_due(bike_shift) if bike_shift is not None else None
+    if due is not None and at >= due:
+        if not shifts.jobs_in_progress(session, rider):
+            deadline = shifts.return_deadline(session, bike_shift)
+            out.buttons(
+                rider.phone,
+                f"Your shift ended at {shifts.local_time(due)}. Please bring "
+                f"{shifts.bike_label(session, bike_shift.bike_id)} back to the office by "
+                f"*{shifts.local_time(deadline)}* and hand it over.",
+                [("r:off", "Hand over bike")],
+            )
+        return
+    shift = shifts.open_shift(session, rider)
+    if failed or shift is None or shifts.jobs_in_progress(session, rider):
+        return
+    if not shifts.can_get_offers(session, rider, at):
+        if shifts.near_shift_end(shift, at):
+            bike = shifts.bike_label(session, shift.bike_id)
+            out.text(
+                rider.phone,
+                "That was your last job: no new jobs this close to the end of your shift."
+                + (f" Bring {bike} back to the office at {shifts.local_time(shift.scheduled_end)}." if bike else ""),
+            )
+        return
+    nxt = _nearest_ready(session, order)
+    if nxt is None:
+        out.text(rider.phone, "No jobs waiting right now. We'll message you when one comes in.")
+        return
+    shop = session.get(Merchant, nxt.merchant_id)
+    out.buttons(
+        rider.phone,
+        f"➡️ Next job nearby: {nxt.code}\nPick up: {shop.shop_name}, {shop.pickup_text or ''}\n"
+        f"Deliver: {nxt.drop_text or maps_link(nxt.drop_lat, nxt.drop_lng)}\nPackage: {nxt.package}",
+        [(f"acc:{nxt.id}", "Accept job")],
+    )
 
 
 def _fail(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, choice: str) -> None:
@@ -246,15 +307,17 @@ def _fail(session: Session, event: InboundEvent, conversation: Conversation, rid
         session, conversation, rider, f"Noted: {order.code} not delivered. Please bring the parcel back to the office."
     )
     effects.run(session, side_effects, actor_phone=phone)
+    _after_delivery(session, rider, order, event.received_at, failed=True)
 
 
 # --- Shifts and bikes -------------------------------------------------------------------------
 
 
-def missed_text(session: Session, slot: shifts.Slot) -> str:
+def missed_text(session: Session, slot: shifts.Slot, rider: Rider) -> str:
     bike = shifts.bike_label(session, slot.bike_id) or "the bike"
     return (
-        f"⏰ The latest to collect {bike} for your {slot.kind} shift was {shifts.local_time(shifts.collect_by(slot))}, "
+        f"⏰ The latest to collect {bike} for your {slot.kind} shift was "
+        f"{shifts.local_time(shifts.collect_by(session, slot, rider))}, "
         "so the shift wasn't started. Call the office: they can still start it for you."
     )
 
@@ -278,11 +341,14 @@ def announce_start(session: Session, rider: Rider, started: shifts.Started, *, c
         other = shifts.held_by_other(session, shift)
         if other is not None:
             by, bike = session.get(Rider, other.rider_id), shifts.bike_label(session, shift.bike_id)
-            out.text(rider.phone, f"⚠️ {bike} hasn't been handed back by {by.name} yet. The office has been told: "
-                                  "wait at the office, or call them.")  # fmt: skip
+            out.text(rider.phone, f"⚠️ {bike} hasn't been handed back by {by.name} yet. The office has been told. "
+                                  "Your shift counts from now; job offers start once you have the bike and have "
+                                  "checked it. We'll message you the moment it's back.")  # fmt: skip
             shifts.notify_admins(session, f"⚠️ {rider.name} is starting their {shift.kind} shift but {bike} is "
                                           f"still with {by.name}, never handed back. Call {by.name}: "
                                           f"{local_phone(by.phone)}.")  # fmt: skip
+            shifts.log(session, "bike_wait", shift.started_at, rider=rider, shift=shift, key=str(shift.id),
+                       held_by_shift_id=other.id)  # fmt: skip
         else:
             out.buttons(rider.phone, shifts.bike_intro(session, shift),
                         [("r:bike_ok", "✅ Bike is fine"), ("r:bike_bad", "⚠️ Report a problem")])  # fmt: skip
@@ -363,6 +429,7 @@ def _battery(session: Session, event: InboundEvent, conversation: Conversation, 
         return
     photos = list(ctx(conversation).get("photos", []))
     shifts.record_return(session, rider, shift, at, photos, int(raw))
+    bike_is_back(session, shift.bike_id)
     if shift.ended_at is None:
         shifts.end_shift(session, rider, shift, at, "handover")
     bike = shifts.bike_label(session, shift.bike_id)
@@ -371,10 +438,24 @@ def _battery(session: Session, event: InboundEvent, conversation: Conversation, 
     show_menu(session, conversation, rider, f"✅ {bike} handed back. ⚪ You're off shift. Thank you!")
 
 
+def bike_is_back(session: Session, bike_id: int) -> None:
+    """A bike was handed back: the rider waiting for it checks it over, then gets job offers."""
+    for shift in shifts.riders_waiting_for(session, bike_id):
+        waiting = session.get(Rider, shift.rider_id)
+        box(session).buttons(
+            waiting.phone,
+            "✅ It's back. " + shifts.bike_intro(session, shift),
+            [("r:bike_ok", "✅ Bike is fine"), ("r:bike_bad", "⚠️ Report a problem")],
+        )
+
+
 def _bike_check(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, choice: str) -> None:
     shift = shifts.open_shift(session, rider)
     if shift is None or not shift.bike_id or shifts.received(session, shift):
         show_menu(session, conversation, rider)
+        return
+    if shifts.held_by_other(session, shift) is not None:
+        show_menu(session, conversation, rider, _no_jobs_reason(session, rider, event.received_at))
         return
     if choice == "r:bike_ok":
         shifts.record_receive(session, rider, shift, event.received_at, ok=True, note=None, photos=[])
@@ -440,7 +521,7 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
             show_menu(session, conversation, rider, "You're already on shift.")
             return
         if missed is not None:
-            show_menu(session, conversation, rider, missed_text(session, missed))
+            show_menu(session, conversation, rider, missed_text(session, missed, rider))
             return
         announce_start(session, rider, shifts.start_shift(session, rider, at, "button"), can_undo=False)
         show_menu(session, conversation, rider, "Job offers will come here.")
@@ -455,7 +536,7 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
     if not choice.startswith("acc:") and shifts.should_autostart(session, rider, at):
         announce_start(session, rider, shifts.start_shift(session, rider, at, "message"), can_undo=True)
     elif missed is not None and not choice and not step_of(conversation, "r:"):
-        show_menu(session, conversation, rider, missed_text(session, missed))
+        show_menu(session, conversation, rider, missed_text(session, missed, rider))
         return
     if choice in ("r:bike_ok", "r:bike_bad"):
         _bike_check(session, event, conversation, rider, choice)

@@ -1,0 +1,428 @@
+MEN-IONS: LAUNCH STEPS
+Written 13 Nov 2026. Work through it from top to bottom.
+
+Folder:  /home/the-icemann/Desktop/new-menions
+Run every command from that folder unless a step says otherwise.
+
+Each step is marked:
+  [DONE]     already done and checked on this machine
+  [YOU]      you do this
+  [NOT RUN]  written from the docs, never run here. Expect to adjust it.
+
+
+========================================================================
+WHERE THINGS STAND
+========================================================================
+
+Built and tested (milestone 1):
+  - database, order state machine, plans and drops, receipts
+  - webhook receiver for WhatsApp messages
+  - client that sends WhatsApp messages through Kapso
+  - automated tests (220 pass as of 22 Nov 2026)
+
+Built since (milestone 2):
+  - the conversations: onboarding, booking, customer pin, rider jobs, admin
+
+Built 22 Nov 2026 (220 automated tests pass):
+  - automatic plan payments through pawaPay (PIN prompt, MTN and Airtel):
+    the plan starts the moment the money is in. Off until you switch it
+    on (Part 8). Paying by hand still works.
+  - EFRIS: every plan sale records the e-receipt owed; the receipt with
+    the FDN follows; reminders before URA's 24 hours; daily check
+  - refunds, with EFRIS credit notes
+  - privacy notice and consent, data clean-up after 90 days,
+    /mydata and /forget, rider permit/NIN/plate, optional merchant TIN
+  - a background worker (the "worker" service in docker compose)
+
+Not built yet:
+  - approved WhatsApp templates
+  - a production server
+  - a direct EFRIS connection (FDNs are still typed in with /fdn)
+  - licences and paperwork: UCC, PDPO, terms of service (Part 7)
+
+So "launch" has three stages:
+  A. Run it on this machine                    (works today)
+  B. Connect it to Kapso and prove both ways   (Parts 2 to 6 below)
+  C. Go live for merchants                     (needs a server and paperwork, Parts 7 and 8)
+
+Never paste API keys, webhook secrets or the contents of .env into a chat.
+
+
+========================================================================
+PART 0: THE NETWORK SETTING EVERY KAPSO COMMAND NEEDS
+========================================================================
+
+On this connection, "kapso" commands fail at random with:
+    Error: fetch failed
+
+Cause: Node gives each connection attempt 0.25 seconds, and the link to
+Kapso is slower than that. Put this prefix in front of EVERY kapso command:
+
+    NODE_OPTIONS="--network-family-autoselection-attempt-timeout=5000 --dns-result-order=ipv4first"
+
+An "export" does not carry over between commands typed with "!" in Claude
+Code. Either use the prefix each time, or open a normal terminal, run the
+export there once, and run the kapso commands in that same terminal:
+
+    export NODE_OPTIONS="--network-family-autoselection-attempt-timeout=5000 --dns-result-order=ipv4first"
+
+The rest of this file writes "kapso ..." for short. Add the prefix, or use
+the terminal where you exported it.
+
+
+========================================================================
+PART 1: RUN THE BACKEND ON THIS MACHINE
+========================================================================
+
+1.1 [DONE] Create the settings file.
+        cp .env.example .env
+
+1.2 [DONE] Start the database and the API.
+        docker compose up -d --build
+
+1.3 [DONE] Create the tables.
+        docker compose run --rm api alembic upgrade head
+
+1.4 [DONE] Check it is alive.
+        curl localhost:8000/healthz
+    Success looks like:  {"status":"ok","database":"ok"}
+
+1.5 [DONE] Run the tests.
+        docker compose run --rm api pytest
+    Success looks like:  220 passed (or more)
+
+After a reboot, repeat 1.2 and 1.4 only.
+
+1.6 [YOU] Optional clean-up. An earlier mistake left an unused, stopped
+    container and an empty volume under the OLD project's name. They hold
+    no data. To remove them:
+        docker rm men-ions-db-1
+        docker volume rm men-ions_pgdata
+    Do NOT remove "men-ions_minions_db_data". That is the old project's data.
+
+
+========================================================================
+PART 2: LOG IN TO KAPSO
+========================================================================
+
+2.1 [DONE] Kapso CLI installed (version 0.21.2).
+2.2 [DONE] Kapso agent skills installed in .claude/skills/.
+
+2.3 [YOU] Log in. A browser page opens; approve access.
+        kapso login
+    If no browser opens, use a code instead:
+        kapso login --device
+    Note: this replaces any CLI login you have for the same project on
+    another device.
+
+2.4 [YOU] Check it worked.
+        kapso status
+    Success looks like: "Authentication: authenticated" and a project name.
+    Two earlier attempts failed with "fetch failed" (see Part 0), so as of
+    this file you are NOT logged in yet.
+
+2.5 [YOU] Create a project API key in the Kapso dashboard (Quick setup),
+    then open .env in an editor and set:
+        KAPSO_API_KEY=<the key>
+    The backend needs this key to send messages. The login in 2.3 is only
+    for the kapso command line tool.
+    [DONE 18 Nov] The key is in .env (removed from this file).
+
+
+========================================================================
+PART 3: GET A TEST NUMBER (KAPSO SANDBOX)
+========================================================================
+
+Use the sandbox first. It does not touch your production number.
+
+Sandbox limits: text and button/list messages work. Templates do not.
+Only the one phone you register can send and receive.
+
+3.1 [YOU] In the Kapso dashboard: WhatsApp -> Sandbox -> Add Test Number.
+    Enter your own WhatsApp number. Click Create.
+
+3.2 [YOU] Kapso shows a 6-character code and the sandbox number. From
+    that same phone, send the code to the sandbox number on WhatsApp.
+    The code expires after 15 minutes and is case-sensitive.
+    Success looks like: a confirmation message on WhatsApp.
+
+3.3 [NOT RUN] Find the sandbox phone number ID.
+        kapso whatsapp numbers list --output human
+    Copy the phone number ID (a long number, not the phone number itself)
+    into .env:
+        WHATSAPP_PHONE_NUMBER_ID=<the id>
+    If the sandbox is not in that list, open the "Sandbox WhatsApp"
+    configuration in the dashboard and copy the ID from there.
+
+
+========================================================================
+PART 4: RECEIVE A MESSAGE (KAPSO -> BACKEND)
+========================================================================
+
+4.1 [NOT RUN] Open a tunnel so Kapso can reach this machine. Leave it
+    running in its own terminal.
+        cloudflared tunnel --url http://localhost:8000
+    It prints an address like https://something.trycloudflare.com
+    (ngrok works too:  ngrok http 8000)
+
+4.2 [NOT RUN] Create the webhook on the sandbox number. Use the tunnel
+    address from 4.1 and the ID from 3.3.
+        kapso whatsapp webhooks new \
+          --phone-number-id <ID> \
+          --url https://<tunnel-host>/webhooks/whatsapp \
+          --kind meta \
+          --active
+    "--kind meta" matters: the backend reads Meta's message format, not
+    Kapso's own. Kapso allows one meta webhook per number.
+    The same can be done in the dashboard: Sandbox WhatsApp -> Manage Webhooks.
+
+    [DONE 18 Nov] ANSWERED: the sandbox refuses "meta" webhooks (HTTP 422).
+    The backend now also reads Kapso's own format. On the SANDBOX use:
+        --kind kapso --payload-version v2
+        --event whatsapp.message.received --event whatsapp.message.sent
+        --event whatsapp.message.delivered --event whatsapp.message.read
+        --event whatsapp.message.failed
+    On a real number, "--kind meta" still works as written above.
+    The tunnel address changes every time cloudflared restarts. When it
+    does, update the webhook URL in the dashboard (or ask Claude).
+
+4.3 [YOU] Kapso gives the webhook a secret key. Put it in .env:
+        KAPSO_WEBHOOK_SECRET=<the secret>
+    Leave WHATSAPP_WEBHOOK_SIGNATURE=none for the first message.
+
+4.4 [YOU] Send any WhatsApp message from your phone to the sandbox number.
+
+4.5 [NOT RUN] Check it arrived.
+        docker compose exec db psql -U menions -d menions -c "select id, provider_message_id, kind, processed, error from webhook_events order by id desc limit 5"
+    Success looks like: a row with kind = message and processed = t.
+    If kind = unknown: Kapso sent a format the backend does not recognise.
+    Tell Claude; the stored row has what is needed to fix it.
+
+4.6 [NOT RUN] Turn signature checking on. In .env set:
+        WHATSAPP_WEBHOOK_SIGNATURE=kapso
+    Restart:
+        docker compose up -d
+    Send another message and repeat 4.5.
+    If nothing new arrives, look for 401 in the log:
+        docker compose logs api --tail 30
+    A 401 means Kapso signs these webhooks differently from its docs.
+    Set WHATSAPP_WEBHOOK_SIGNATURE=meta with META_APP_SECRET, or tell Claude.
+
+
+========================================================================
+PART 5: SEND A MESSAGE (BACKEND -> KAPSO)
+========================================================================
+
+5.1 [YOU] In .env set:
+        WHATSAPP_PROVIDER=kapso
+    KAPSO_API_KEY (2.5) and WHATSAPP_PHONE_NUMBER_ID (3.3) must be filled
+    in, or the app refuses to start. Restart:
+        docker compose up -d
+        curl localhost:8000/healthz
+
+5.2 [YOU] Message the sandbox number from your phone first. WhatsApp
+    only allows a normal reply within 24 hours of the person's last message.
+
+5.3 [NOT RUN] Send one text. Replace the number with your own.
+        docker compose run --rm api python -c "
+        from app.config import get_settings
+        from app.whatsapp import build_provider
+        print(build_provider(get_settings()).send_text('+2567XXXXXXXX', 'Men-Ions test'))"
+    Success looks like: it prints an id starting "wamid." and the message
+    arrives on your phone.
+
+    If it fails:
+      404 -> the base URL is wrong. Set WHATSAPP_API_BASE in .env.
+             Default is https://api.kapso.ai/meta/whatsapp/v24.0
+      401 -> the API key is wrong or belongs to another project.
+      "Active sandbox session required" -> redo Part 3; the recipient must
+             be the phone you registered.
+
+
+========================================================================
+PART 6: THE PRODUCTION NUMBER
+========================================================================
+
+Only after Parts 4 and 5 both work on the sandbox.
+
+6.1 [YOU] Decide which number goes live. If your production number is
+    already connected in Kapso, do NOT run "kapso setup": by default it
+    provisions a NEW dedicated number. Just find the existing one:
+        kapso whatsapp numbers list --output human
+
+6.2 [YOU] Only if no number is connected yet:
+        kapso setup
+    It gives you a link to finish the connection with Meta.
+
+6.3 [NOT RUN] Repeat Part 4 (webhook) and Part 5 (send) using the
+    production phone number ID.
+
+    WARNING: once the webhook points here, every message real people send
+    to that number lands in this backend, which does not reply yet. Do not
+    do this on a number merchants already use until milestone 2 exists.
+
+
+========================================================================
+PART 7: WHAT IS STILL NEEDED BEFORE MERCHANTS CAN USE IT
+========================================================================
+
+Items marked [CODE] are for Claude to build. Items marked [YOU] are
+paperwork or decisions only you can make. Updated 22 Nov 2026 with the
+legal and privacy items (7.7 to 7.13).
+
+Do these first. They must be in place before real customers' data
+flows through the system:
+    7.7  privacy notice and consent       [BUILT]
+    7.8  data clean-up                    [BUILT]
+    7.11 UCC courier licence
+    7.12 PDPO registration
+
+7.1 [DONE] Milestone 2: the conversations. Merchant self-onboarding,
+    booking, the customer's location pin, rider jobs, and sending receipts.
+    See "The bots" in README.md.
+
+7.2 WhatsApp templates, written and approved by Meta. Needed for any
+    message sent more than 24 hours after the person last wrote (for
+    example the customer's first message about a delivery).
+
+7.3 A real server. A tunnel on a laptop stops when the laptop sleeps.
+    Needs: a host with a fixed HTTPS address, a managed database with
+    backups, and in .env:
+        ENV=production
+        WHATSAPP_WEBHOOK_SIGNATURE=kapso   (the app refuses "none" in production)
+    Then point the Kapso webhook at the server instead of the tunnel.
+
+7.4 Real payloads saved as test fixtures. After step 4.5, ask Claude to
+    replace the sample fixtures in tests/fixtures/ with what Kapso
+    actually sent.
+
+7.5 Company details for receipts, in .env:
+        COMPANY_NAME, COMPANY_TIN, COMPANY_ADDRESS, COMPANY_PHONE
+
+7.6 EFRIS. Merchants do NOT need EFRIS, a TIN or VAT registration:
+    EFRIS is our duty as the seller of plans. URA lists "transport and
+    storage" among sectors that must use EFRIS even without VAT, so
+    expect Men-Ions to need it now.
+    How it works today: when a plan is paid, the bot tells the admins
+    exactly what to issue on URA's portal (buyer, TIN or none, item,
+    amount). Send /fdn REF FDN CODE and the merchant gets the receipt.
+    /fiscal lists what is still owed. Alerts after 12 hours.
+      a. [YOU]   Ask an accountant or URA: confirm Men-Ions must use EFRIS,
+                 e-receipt or e-invoice (VAT-registered or not), which
+                 buyer type to use for shops without a TIN (B2C), and
+                 register the seven plans as services in EFRIS.
+      b. [BUILT] Optional TIN for merchants (menu -> Tax details).
+      c. [YOU]   Apply to URA for system-to-system access, or choose an
+                 accredited EFRIS integrator (URA publishes the list).
+      d. [CODE]  Once c. is done: connect it so nobody copies FDNs by hand
+                 (TODO(efris-api) in app/efris.py; one class to add).
+
+------------------------------------------------------------------------
+Privacy: Data Protection and Privacy Act 2019 (PDPO)
+------------------------------------------------------------------------
+
+We hold merchants', riders' and customers' names and phone numbers,
+customers' exact location pins, delivery photos, and every WhatsApp
+message. 7.7 to 7.10 were built on 22 Nov 2026.
+
+7.7 [BUILT] Privacy notice and consent. The notice is at
+    <PUBLIC_BASE_URL>/privacy. [YOU] have a lawyer read it (7.13) and set
+    PRIVACY_CONTACT in .env to a phone or email for data requests.
+      - Shops: "Agree & register" with a link to the notice.
+      - Riders: must tap "I agree" before their first job. Riders added
+        before 22 Nov are asked the next time they message.
+      - Customers: the first message about their parcel says why we have
+        their number, with the link.
+
+7.8 [BUILT] Data clean-up, daily at 07:00 by the worker: pins,
+    directions, notes and photos of orders closed over 90 days ago, and
+    old raw messages. Change DATA_RETENTION_DAYS in .env to decide.
+    Receipts and payment records are never deleted.
+
+7.9 [BUILT] /mydata PHONE and /forget PHONE.
+
+7.10 [BUILT] /rider add PHONE PERMIT-NO NIN PLATE Name. [YOU] riders
+     added before 22 Nov have no documents on file: re-add each one with
+     the same command once you've checked their papers.
+
+------------------------------------------------------------------------
+Licences and paperwork (no code)
+------------------------------------------------------------------------
+
+7.11 [YOU] UCC courier licence. Under the Uganda Communications Act 2013,
+     UCC licenses courier services, which includes delivering parcels
+     for a fee. Ask UCC which class fits intra-city delivery in Kampala,
+     and what it costs and takes. The WhatsApp side needs no UCC licence.
+     Bulk SMS, if ever added, must go through a UCC-licensed provider.
+
+7.12 [YOU] Register with the Personal Data Protection Office (PDPO,
+     under NITA-U) as an organisation that collects personal data.
+
+7.13 [YOU] Merchant terms of service, one page: we deliver only and
+     never handle payment for goods; what we're liable for if goods are
+     lost or damaged; what we won't carry; how complaints are handled.
+     Have a Ugandan lawyer review it together with the privacy notice
+     (7.7). Also check KCCA's current boda requirements for riders.
+
+
+========================================================================
+PART 8: SWITCH ON AUTOMATIC PAYMENTS (PAWAPAY)
+========================================================================
+
+Until this is done, merchants pay by hand and you /approve as before.
+
+8.1 [YOU] Sandbox account (free, no real money):
+        https://dashboard.sandbox.pawapay.io
+    Create an API token in the dashboard.
+
+8.2 [YOU] Put it in .env yourself. Never paste it into a chat:
+        PAYMENTS_PROVIDER=pawapay
+        PAWAPAY_API_TOKEN=<the sandbox token>
+        PAWAPAY_CALLBACK_TOKEN=<16+ random characters; required>
+    then:  docker compose up -d     (restarts api and worker)
+
+8.3 [YOU] In the pawaPay dashboard, set the deposit AND refund callback
+    URLs to:
+        <PUBLIC_BASE_URL>/webhooks/pawapay?k=<PAWAPAY_CALLBACK_TOKEN>
+    On this machine PUBLIC_BASE_URL is the tunnel address (Part 4).
+
+8.4 [NOT RUN] Test: register a shop on your phone, choose a plan, tap
+    "Pay from this phone". The sandbox completes it without a PIN. The
+    menu should open within seconds (or within a minute through the
+    worker if the callback can't reach you). Then /fiscal and
+    /fdn <REF> TEST-FDN TEST-CODE for the receipt.
+
+8.5 [NOT RUN] Test a refund in the sandbox before any real one:
+        /refund <REF> testing
+    The refund request format is the one part of pawaPay's API not yet
+    confirmed (TODO(pawapay-docs) in app/payments/pawapay.py). If it
+    fails, send Claude the error from: docker compose logs api worker
+
+8.6 [YOU] Live: finish pawaPay's business onboarding (company documents,
+    bank account for payouts), then in .env:
+        PAWAPAY_API_TOKEN=<production token>
+        PAWAPAY_API_BASE=https://api.pawapay.io
+    and set the callback URLs again in the production dashboard. Needs
+    the real server (7.3): pawaPay must always be able to reach you.
+
+8.7 [YOU] Decide whether to absorb pawaPay's fees or adjust plan prices.
+
+The daily check reaches admins at 07:00 with yesterday's sales and
+anything that doesn't add up. /reconcile runs it any time.
+
+
+========================================================================
+QUICK REFERENCE
+========================================================================
+
+Start everything         docker compose up -d
+Stop everything          docker compose down
+                         (keeps the data. Never add -v: that deletes the database.)
+API log                  docker compose logs api --tail 50
+Worker log               docker compose logs worker --tail 50
+Run tests                docker compose run --rm api pytest
+Database update          docker compose run --rm api alembic upgrade head   (after pulling new code)
+Is it alive              curl localhost:8000/healthz
+Latest webhooks          docker compose exec db psql -U menions -d menions -c "select id, provider_message_id, kind, processed, error from webhook_events order by id desc limit 5"
+Kapso login state        kapso status
+More detail              README.md in this folder
