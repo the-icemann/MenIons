@@ -211,6 +211,16 @@ curl localhost:8000/healthz                         # {"status":"ok","database":
 If port 5432 or 8000 is taken on your machine, set `DB_PORT` or `API_PORT` in your shell (or in
 `.env`) before `docker compose up`.
 
+## Deploying (Railway)
+
+`railway.toml` builds the `Dockerfile` (production requirements only), runs `alembic upgrade head`
+as the pre-deploy command and starts `scripts/start-railway.sh`, which runs the API and the worker
+in one service so both can reach the photo volume (`MEDIA_DIR=/data/media`, volume mounted at
+`/data`, `RAILWAY_RUN_UID=0` so the non-root user can write to it). If either process exits the
+script stops the other and exits, and Railway restarts the service. `DATABASE_URL` can be Railway's
+`postgresql://` address; settings switch it to the psycopg driver. Step-by-step: `LAUNCH-STEPS.txt`,
+Part 9.
+
 ## Tests
 
 ```bash

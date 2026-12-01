@@ -4,7 +4,7 @@ from datetime import date
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_API_BASE = {
@@ -124,6 +124,15 @@ class Settings(BaseSettings):
     @property
     def api_base(self) -> str:
         return (self.whatsapp_api_base or DEFAULT_API_BASE.get(self.whatsapp_provider, "")).rstrip("/")
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg(cls, url: str) -> str:
+        """Hosts such as Railway hand out postgres:// or postgresql:// addresses; use the psycopg driver."""
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix):]
+        return url
 
     @model_validator(mode="after")
     def _refuse_unsafe(self) -> "Settings":
