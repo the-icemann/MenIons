@@ -69,3 +69,16 @@ def test_api_base_defaults_per_provider_and_can_be_overridden():
     custom = _settings(whatsapp_provider="meta", meta_access_token="t", whatsapp_phone_number_id="1",
                        whatsapp_api_base="https://waba.example.test/v1/")
     assert custom.api_base == "https://waba.example.test/v1"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["postgres://u:p@db.internal:5432/railway", "postgresql://u:p@db.internal:5432/railway"],
+)
+def test_database_url_from_a_host_uses_psycopg(url):
+    assert Settings(database_url=url).database_url == "postgresql+psycopg://u:p@db.internal:5432/railway"
+
+
+def test_database_url_with_a_driver_is_kept():
+    url = "postgresql+psycopg://u:p@localhost:5432/menions"
+    assert Settings(database_url=url).database_url == url

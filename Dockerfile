@@ -3,8 +3,8 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /srv
 
-# REQUIREMENTS=requirements.txt builds an image without the test tools.
-ARG REQUIREMENTS=requirements-dev.txt
+# Production image by default (no test tools). docker-compose.yml builds with requirements-dev.txt.
+ARG REQUIREMENTS=requirements.txt
 COPY requirements.txt requirements-dev.txt ./
 RUN pip install -r ${REQUIREMENTS}
 

@@ -1,0 +1,12 @@
+# Railway deployment (see LAUNCH-STEPS.txt, Part 9). One service runs the API and the worker.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+preDeployCommand = ["alembic upgrade head"]
+startCommand = "bash scripts/start-railway.sh"
+healthcheckPath = "/healthz"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

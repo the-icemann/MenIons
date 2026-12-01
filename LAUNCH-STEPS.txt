@@ -36,7 +36,7 @@ Built 22 Nov 2026 (220 automated tests pass):
 
 Not built yet:
   - approved WhatsApp templates
-  - a production server
+  - a production server: prepared for Railway (Part 9), not yet deployed
   - a direct EFRIS connection (FDNs are still typed in with /fdn)
   - licences and paperwork: UCC, PDPO, terms of service (Part 7)
 
@@ -286,8 +286,9 @@ flows through the system:
     example the customer's first message about a delivery).
 
 7.3 A real server. A tunnel on a laptop stops when the laptop sleeps.
+    Prepared for Railway at api.menions.com: see Part 9.
     Needs: a host with a fixed HTTPS address, a managed database with
-    backups, and in .env:
+    backups, and in the host's settings:
         ENV=production
         WHATSAPP_WEBHOOK_SIGNATURE=kapso   (the app refuses "none" in production)
     Then point the Kapso webhook at the server instead of the tunnel.
@@ -412,6 +413,96 @@ anything that doesn't add up. /reconcile runs it any time.
 
 
 ========================================================================
+PART 9: THE SERVER (RAILWAY, api.menions.com)
+========================================================================
+
+Railway runs the app and its database. menions.com was bought through
+Vercel, and Vercel keeps managing its DNS records. Only api.menions.com
+points at Railway; menions.com itself stays free for a website later.
+
+What is already in the code (1 Dec 2026, tested on this machine with
+the production image):
+  - railway.toml: build from the Dockerfile, run the database update
+    (alembic upgrade head) before each deploy, check /healthz, restart
+    on failure
+  - scripts/start-railway.sh: runs the API and the worker together in
+    one service, so both can use the photo folder. If one stops, both
+    restart.
+  - Railway's database address (postgresql://...) is accepted as is
+
+Cost: Hobby plan, $5/month including $5 of usage; expect about
+$8-12/month in total at first. Railway needs a normal debit or credit
+card (not prepaid). If a charge fails, Railway stops the app.
+
+9.1 [YOU] Merge the branch with these files into main on GitHub.
+    Railway deploys from main.
+
+9.2 [YOU] Sign up at railway.com with GitHub. The free trial ($5 for 30
+    days) is enough to try it. Move to Hobby before merchants use it.
+
+9.3 [NOT RUN] New Project -> Deploy from GitHub repo -> pick the Men-Ions
+    repository. The first deploy fails: there are no settings yet.
+    That is expected.
+
+9.4 [NOT RUN] In the same project: + Create -> Database -> PostgreSQL.
+    Railway names it "Postgres".
+
+9.5 [NOT RUN] App service -> right-click (or Settings) -> Attach Volume.
+    Mount path: /data
+    Uploaded photos live there; without it they vanish on every deploy.
+
+9.6 [YOU] App service -> Variables -> Raw Editor. Paste your .env
+    contents, then change or add these lines:
+        ENV=production
+        DATABASE_URL=${{Postgres.DATABASE_URL}}
+        PUBLIC_BASE_URL=https://api.menions.com
+        MEDIA_DIR=/data/media
+        RAILWAY_RUN_UID=0
+        WHATSAPP_WEBHOOK_SIGNATURE=kapso
+    DATABASE_URL is typed exactly like that: Railway fills it in.
+    RAILWAY_RUN_UID=0 lets the app write to the volume.
+    ENV=production refuses to start without signature checking, so
+    KAPSO_WEBHOOK_SECRET (Part 4.3) must be in there too.
+    Do this in the Railway screen yourself. Never paste the values
+    into a chat.
+
+9.7 [NOT RUN] Deploy (Railway offers to after the variables change).
+    In Deployments -> the latest -> Logs, look for:
+        worker started
+        Uvicorn running on http://0.0.0.0:...
+    If it stops with "...is not allowed when ENV=production" or
+    "...needs ...", a variable from 9.6 is missing.
+
+9.8 [NOT RUN] App service -> Settings -> Networking:
+      a) Generate Domain. Railway gives an address like
+         something.up.railway.app. Open <that address>/healthz:
+             {"status":"ok","database":"ok"}
+      b) Custom Domain -> api.menions.com. Railway shows a CNAME record
+         (and sometimes a TXT record) to add.
+
+9.9 [YOU] In Vercel: Domains -> menions.com -> DNS Records -> Add.
+        Type: CNAME   Name: api   Value: <what Railway showed>
+    Add the TXT record too if Railway asked for one. Within minutes to
+    an hour Railway shows the domain as verified, with HTTPS.
+    Check: https://api.menions.com/healthz
+
+9.10 [YOU] Move the webhooks from the tunnel to the server:
+        Kapso webhook:    https://api.menions.com/webhooks/whatsapp
+        pawaPay deposit and refund callbacks:
+            https://api.menions.com/webhooks/pawapay?k=<PAWAPAY_CALLBACK_TOKEN>
+    Then send the bot a WhatsApp message and watch it in the Logs.
+
+9.11 [YOU] Backups. Look for a Backups tab on the Postgres service. If
+    your plan has none, ask Claude for a daily database export.
+
+Later changes deploy by themselves: merge to main and Railway rebuilds,
+updates the database, then swaps over. Expect under a minute when the
+bot doesn't answer. (A service with a volume runs one copy, so the old
+one stops before the new one starts.) Messages that arrive meanwhile are
+retried by WhatsApp.
+
+
+========================================================================
 QUICK REFERENCE
 ========================================================================
 
@@ -425,4 +516,5 @@ Database update          docker compose run --rm api alembic upgrade head   (aft
 Is it alive              curl localhost:8000/healthz
 Latest webhooks          docker compose exec db psql -U menions -d menions -c "select id, provider_message_id, kind, processed, error from webhook_events order by id desc limit 5"
 Kapso login state        kapso status
+Server logs              railway.com -> the project -> app service -> Deployments -> Logs
 More detail              README.md in this folder

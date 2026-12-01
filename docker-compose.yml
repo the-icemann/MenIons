@@ -18,7 +18,10 @@ services:
       retries: 30
 
   api:
-    build: .
+    build:
+      context: .
+      args:
+        REQUIREMENTS: requirements-dev.txt
     env_file:
       - path: .env
         required: false
@@ -35,7 +38,10 @@ services:
 
   # Payment status checks, EFRIS retries and alerts, the daily check and data clean-up.
   worker:
-    build: .
+    build:
+      context: .
+      args:
+        REQUIREMENTS: requirements-dev.txt
     env_file:
       - path: .env
         required: false
