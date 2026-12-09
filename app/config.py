@@ -108,6 +108,19 @@ class Settings(BaseSettings):
     # strict: no new offers until they've checked in (or an admin waived it for the day).
     checkin_mode: Literal["soft", "strict"] = "soft"
 
+    # --- Web dashboard (/admin) ---------------------------------------------------------
+    # Google addresses allowed in (comma-separated). Each also sets up an authenticator app
+    # on first sign-in. Empty: nobody can sign in.
+    admin_emails: str = ""
+    # Of those, who may take decisions (approve or turn down shops and riders, refunds, the Kapso
+    # inbox). Everyone else in ADMIN_EMAILS is staff: they can see every page but change nothing.
+    # Owners are let in even if not repeated in ADMIN_EMAILS. Empty: every admin is an owner.
+    owner_emails: str = ""
+    # From Google Cloud Console -> APIs & Services -> Credentials -> OAuth client ID (Web).
+    # Authorised redirect URI: <PUBLIC_BASE_URL>/admin/auth/callback
+    google_client_id: str = ""
+    google_client_secret: str = ""
+
     @property
     def admin_phone_list(self) -> list[str]:
         from app.phones import InvalidPhone, normalize_wa_id
@@ -120,6 +133,16 @@ class Settings(BaseSettings):
                 except InvalidPhone:
                     pass
         return phones
+
+    @property
+    def admin_email_list(self) -> list[str]:
+        """Everyone allowed into the dashboard: ADMIN_EMAILS plus OWNER_EMAILS."""
+        listed = [e.strip().lower() for e in self.admin_emails.split(",") if e.strip()]
+        return list(dict.fromkeys(listed + self.owner_email_list))
+
+    @property
+    def owner_email_list(self) -> list[str]:
+        return [e.strip().lower() for e in self.owner_emails.split(",") if e.strip()]
 
     @property
     def api_base(self) -> str:
@@ -161,6 +184,10 @@ class Settings(BaseSettings):
             problems.append("shift hours must satisfy SHIFT_DAY_START_HOUR < SHIFT_CHANGE_HOUR < SHIFT_DAY_END_HOUR")
         if self.shift_idle_hours <= 0:
             problems.append("SHIFT_IDLE_HOURS must be more than 0")
+        if bool(self.google_client_id) != bool(self.google_client_secret):
+            problems.append("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET go together")
+        if self.env == "production" and self.admin_email_list and not self.public_base_url.startswith("https://"):
+            problems.append("the dashboard needs an https PUBLIC_BASE_URL in production")
         if problems:
             raise ValueError("; ".join(problems))
         return self

@@ -1,0 +1,517 @@
+"""What the dashboard pages show. Read-only queries; the pages never change data except
+through the same functions the WhatsApp admin commands use."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import and_, false, func, or_, select, true
+from sqlalchemy.orm import Session
+
+from app import plans
+from app.billing import AUTO_PREFIX
+from app.clock import KAMPALA, kampala_date, kampala_day_bounds
+from app.models import (
+    AdminAlert,
+    ApplicationStatus,
+    Bike,
+    CheckIn,
+    Conversation,
+    Deposit,
+    DepositStatus,
+    Merchant,
+    MerchantStatus,
+    Order,
+    OrderEvent,
+    OrderStatus,
+    PlanRequest,
+    PlanRequestStatus,
+    Receipt,
+    Refund,
+    RefundStatus,
+    Rider,
+    RiderApplication,
+    RiderEvent,
+    Shift,
+)
+from app.payments.base import PROVIDER_NAMES
+
+PAID = (PlanRequestStatus.APPROVED, PlanRequestStatus.REFUNDED)
+
+# --- Money ---------------------------------------------------------------------------------
+
+
+@dataclass
+class Money:
+    pawapay: int = 0
+    by_hand: int = 0
+    refunded: int = 0
+
+    @property
+    def collected(self) -> int:
+        return self.pawapay + self.by_hand
+
+    @property
+    def net(self) -> int:
+        return self.collected - self.refunded
+
+
+def money(session: Session, since: datetime | None = None, until: datetime | None = None) -> Money:
+    """Plan payments received (through pawaPay, or by hand and approved by an admin) and
+    refunds paid out, in [since, until)."""
+
+    def window(column):
+        conditions = []
+        if since is not None:
+            conditions.append(column >= since)
+        if until is not None:
+            conditions.append(column < until)
+        return and_(true(), *conditions)
+
+    pawapay = session.execute(
+        select(func.coalesce(func.sum(Deposit.amount_ugx), 0)).where(
+            Deposit.status == DepositStatus.COMPLETED, window(Deposit.completed_at)
+        )
+    ).scalar_one()
+    by_hand = session.execute(
+        select(func.coalesce(func.sum(PlanRequest.amount_ugx), 0)).where(
+            PlanRequest.status.in_(PAID),
+            ~PlanRequest.approved_by.startswith(AUTO_PREFIX),
+            window(PlanRequest.approved_at),
+        )
+    ).scalar_one()
+    refunded = session.execute(
+        select(func.coalesce(func.sum(Refund.amount_ugx), 0)).where(
+            Refund.status == RefundStatus.COMPLETED, window(Refund.completed_at)
+        )
+    ).scalar_one()
+    return Money(int(pawapay), int(by_hand), int(refunded))
+
+
+def money_periods(session: Session, now: datetime) -> list[tuple[str, Money]]:
+    today = kampala_date(now)
+    day_start, _ = kampala_day_bounds(today)
+    month_start, _ = kampala_day_bounds(today.replace(day=1))
+    week_start, _ = kampala_day_bounds(today - timedelta(days=6))
+    return [
+        ("Today", money(session, since=day_start)),
+        ("Last 7 days", money(session, since=week_start)),
+        ("This month", money(session, since=month_start)),
+        ("All time", money(session)),
+    ]
+
+
+def daily_collected(session: Session, now: datetime, days: int = 30) -> list[tuple[date, int]]:
+    """Money in per Kampala day, oldest first, for the bar chart."""
+    today = kampala_date(now)
+    out = []
+    for back in range(days - 1, -1, -1):
+        day = today - timedelta(days=back)
+        start, end = kampala_day_bounds(day)
+        out.append((day, money(session, since=start, until=end).collected))
+    return out
+
+
+def paid_with(session: Session, request: PlanRequest) -> str:
+    if request.status not in PAID:
+        return "-"
+    if (request.approved_by or "").startswith(AUTO_PREFIX):
+        deposit = session.execute(
+            select(Deposit).where(Deposit.deposit_id == request.approved_by.removeprefix(AUTO_PREFIX))
+        ).scalar_one_or_none()
+        if deposit is not None:
+            return f"{PROVIDER_NAMES.get(deposit.provider, 'Mobile Money')} {deposit.payer_phone}"
+        return "pawaPay"
+    return f"By hand (approved by {request.approved_by})"
+
+
+# --- Overview --------------------------------------------------------------------------------
+
+
+@dataclass
+class Overview:
+    awaiting_shops: int
+    awaiting_riders: int
+    active_shops: int
+    riders_on_shift: int
+    open_orders: int
+    delivered_today: int
+    alerts: list[AdminAlert] = field(default_factory=list)
+
+
+def overview(session: Session, now: datetime) -> Overview:
+    day_start, day_end = kampala_day_bounds(kampala_date(now))
+    count = lambda q: session.execute(q).scalar_one()  # noqa: E731
+    return Overview(
+        awaiting_shops=count(
+            select(func.count(Merchant.id)).where(
+                Merchant.status == MerchantStatus.PENDING, Merchant.held_request_id.is_not(None)
+            )
+        ),
+        awaiting_riders=count(
+            select(func.count(RiderApplication.id)).where(RiderApplication.status == ApplicationStatus.SUBMITTED)
+        ),
+        active_shops=count(select(func.count(Merchant.id)).where(Merchant.status == MerchantStatus.ACTIVE)),
+        riders_on_shift=count(select(func.count(Rider.id)).where(Rider.on_shift.is_(True), Rider.active.is_(True))),
+        open_orders=count(
+            select(func.count(Order.id)).where(
+                Order.status.not_in((OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.FAILED))
+            )
+        ),
+        delivered_today=count(
+            select(func.count(OrderEvent.id)).where(
+                OrderEvent.to_status == OrderStatus.DELIVERED, OrderEvent.kind == "transition",
+                OrderEvent.at >= day_start, OrderEvent.at < day_end,
+            )  # fmt: skip
+        ),
+        alerts=list(
+            session.execute(
+                select(AdminAlert).where(~AdminAlert.data.has_key("purged")).order_by(AdminAlert.id.desc()).limit(15)
+            ).scalars()
+        ),
+    )
+
+
+# --- Merchants -------------------------------------------------------------------------------
+
+
+def merchants(session: Session, status: str | None = None) -> list[Merchant]:
+    q = select(Merchant).where(~Merchant.phone.startswith("removed-")).order_by(Merchant.id.desc())
+    if status == "review":
+        q = q.where(Merchant.status == MerchantStatus.PENDING, Merchant.held_request_id.is_not(None))
+    elif status:
+        q = q.where(Merchant.status == status)
+    return list(session.execute(q.limit(500)).scalars())
+
+
+def merchant_paid_totals(session: Session, ids: list[int]) -> dict[int, int]:
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(PlanRequest.merchant_id, func.sum(PlanRequest.amount_ugx))
+        .where(PlanRequest.merchant_id.in_(ids), PlanRequest.status == PlanRequestStatus.APPROVED)
+        .group_by(PlanRequest.merchant_id)
+    ).all()
+    return {m: int(total) for m, total in rows}
+
+
+@dataclass
+class MerchantDetail:
+    merchant: Merchant
+    requests: list[tuple[PlanRequest, str]]  # with how it was paid
+    deposits: list[Deposit]
+    refunds: list[Refund]
+    receipts: list[Receipt]
+    orders: list[Order]
+    order_counts: dict[str, int]
+    bonus_now: int
+    held: PlanRequest | None
+
+
+def merchant_detail(session: Session, merchant: Merchant, now: datetime) -> MerchantDetail:
+    requests = list(
+        session.execute(
+            select(PlanRequest).where(PlanRequest.merchant_id == merchant.id).order_by(PlanRequest.id.desc())
+        ).scalars()
+    )
+    ids = [r.id for r in requests]
+    deposits = (
+        list(session.execute(select(Deposit).where(Deposit.plan_request_id.in_(ids)).order_by(Deposit.id.desc())).scalars())
+        if ids else []
+    )  # fmt: skip
+    refunds = (
+        list(session.execute(select(Refund).where(Refund.plan_request_id.in_(ids)).order_by(Refund.id.desc())).scalars())
+        if ids else []
+    )  # fmt: skip
+    order_ids = select(Order.id).where(Order.merchant_id == merchant.id)
+    receipts = list(
+        session.execute(
+            select(Receipt)
+            .where(
+                or_(
+                    Receipt.plan_request_id.in_(ids) if ids else false(),
+                    and_(Receipt.order_id.in_(order_ids), Receipt.recipient_role == "merchant"),
+                    Receipt.recipient_phone == merchant.phone,
+                )
+            )
+            .order_by(Receipt.id.desc())
+            .limit(300)
+        ).scalars()
+    )
+    counts = dict(
+        session.execute(
+            select(Order.status, func.count(Order.id)).where(Order.merchant_id == merchant.id).group_by(Order.status)
+        ).all()
+    )
+    orders = list(
+        session.execute(
+            select(Order).where(Order.merchant_id == merchant.id).order_by(Order.id.desc()).limit(30)
+        ).scalars()
+    )
+    held = session.get(PlanRequest, merchant.held_request_id) if merchant.held_request_id else None
+    return MerchantDetail(
+        merchant, [(r, paid_with(session, r)) for r in requests], deposits, refunds, receipts, orders, counts,
+        plans.bonus_usable_now(merchant, now) if merchant.bonus_drops_left else 0, held,
+    )  # fmt: skip
+
+
+# --- Riders ----------------------------------------------------------------------------------
+
+
+def riders(session: Session) -> list[Rider]:
+    return list(
+        session.execute(
+            select(Rider).where(~Rider.phone.startswith("removed-")).order_by(Rider.on_shift.desc(), Rider.name)
+        ).scalars()
+    )
+
+
+def delivered_counts(session: Session, rider_ids: list[int]) -> dict[int, int]:
+    if not rider_ids:
+        return {}
+    rows = session.execute(
+        select(Order.rider_id, func.count(Order.id))
+        .where(Order.rider_id.in_(rider_ids), Order.status == OrderStatus.DELIVERED)
+        .group_by(Order.rider_id)
+    ).all()
+    return dict(rows)
+
+
+def last_check_ins(session: Session, rider_ids: list[int]) -> dict[int, CheckIn]:
+    if not rider_ids:
+        return {}
+    latest = (
+        select(CheckIn.rider_id, func.max(CheckIn.done_at).label("at"))
+        .where(CheckIn.rider_id.in_(rider_ids), CheckIn.done_at.is_not(None))
+        .group_by(CheckIn.rider_id)
+        .subquery()
+    )
+    rows = session.execute(
+        select(CheckIn).join(latest, and_(CheckIn.rider_id == latest.c.rider_id, CheckIn.done_at == latest.c.at))
+    ).scalars()
+    return {c.rider_id: c for c in rows}
+
+
+@dataclass
+class ShiftRow:
+    shift: Shift
+    check_in: CheckIn | None
+    delivered: int
+    failed: int
+
+
+@dataclass
+class RiderDetail:
+    rider: Rider
+    bike: Bike | None
+    shifts: list[ShiftRow]
+    check_ins: list[CheckIn]
+    deliveries: list[tuple[Order, datetime | None, str]]  # order, when it closed, shop
+    events: list[RiderEvent]
+    totals: dict[str, int]
+
+
+def _closed_at(session: Session, order_ids: list[int]) -> dict[int, datetime]:
+    if not order_ids:
+        return {}
+    rows = session.execute(
+        select(OrderEvent.order_id, func.max(OrderEvent.at))
+        .where(
+            OrderEvent.order_id.in_(order_ids),
+            OrderEvent.kind == "transition",
+            OrderEvent.to_status.in_((OrderStatus.DELIVERED, OrderStatus.FAILED)),
+        )
+        .group_by(OrderEvent.order_id)
+    ).all()
+    return dict(rows)
+
+
+def rider_detail(session: Session, rider: Rider) -> RiderDetail:
+    shifts = list(
+        session.execute(
+            select(Shift).where(Shift.rider_id == rider.id).order_by(Shift.started_at.desc()).limit(40)
+        ).scalars()
+    )
+    check_ins = list(
+        session.execute(
+            select(CheckIn)
+            .where(CheckIn.rider_id == rider.id, CheckIn.done_at.is_not(None))
+            .order_by(CheckIn.done_at.desc())
+            .limit(60)
+        ).scalars()
+    )
+    by_shift = {c.shift_id: c for c in reversed(check_ins) if c.shift_id}
+    orders = list(
+        session.execute(select(Order).where(Order.rider_id == rider.id).order_by(Order.id.desc()).limit(200)).scalars()
+    )
+    closed = _closed_at(session, [o.id for o in orders])
+    shop_names = dict(
+        session.execute(select(Merchant.id, Merchant.shop_name).where(Merchant.id.in_({o.merchant_id for o in orders})))
+        .all()
+    ) if orders else {}  # fmt: skip
+
+    rows = []
+    for s in shifts:
+        end = s.ended_at or datetime.max.replace(tzinfo=KAMPALA)
+        in_shift = [o for o in orders if o.id in closed and s.started_at <= closed[o.id] <= end]
+        rows.append(ShiftRow(
+            s, by_shift.get(s.id),
+            sum(o.status == OrderStatus.DELIVERED for o in in_shift),
+            sum(o.status == OrderStatus.FAILED for o in in_shift),
+        ))  # fmt: skip
+    events = list(
+        session.execute(
+            select(RiderEvent).where(RiderEvent.rider_id == rider.id).order_by(RiderEvent.id.desc()).limit(150)
+        ).scalars()
+    )
+    totals = {
+        "delivered": sum(o.status == OrderStatus.DELIVERED for o in orders),
+        "failed": sum(o.status == OrderStatus.FAILED for o in orders),
+        "shifts": session.execute(select(func.count(Shift.id)).where(Shift.rider_id == rider.id)).scalar_one(),
+        "late": session.execute(
+            select(func.count(Shift.id)).where(Shift.rider_id == rider.id, Shift.late_minutes > 0)
+        ).scalar_one(),
+    }
+    return RiderDetail(
+        rider, session.get(Bike, rider.bike_id) if rider.bike_id else None, rows, check_ins,
+        [(o, closed.get(o.id), shop_names.get(o.merchant_id, "?")) for o in orders[:60]], events, totals,
+    )  # fmt: skip
+
+
+def live_riders(session: Session, now: datetime) -> list[dict]:
+    """Riders on shift with where they last checked in (today's check-in, if any)."""
+    on = list(session.execute(select(Rider).where(Rider.on_shift.is_(True), Rider.active.is_(True))).scalars())
+    last = last_check_ins(session, [r.id for r in on])
+    open_shifts = {
+        s.rider_id: s
+        for s in session.execute(
+            select(Shift).where(Shift.ended_at.is_(None), Shift.rider_id.in_([r.id for r in on]))
+        ).scalars()
+    } if on else {}  # fmt: skip
+    busy = dict(
+        session.execute(
+            select(Order.rider_id, Order.code).where(
+                Order.rider_id.in_([r.id for r in on]),
+                Order.status.in_((OrderStatus.ASSIGNED, OrderStatus.PICKED_UP)),
+            )
+        ).all()
+    ) if on else {}  # fmt: skip
+    out = []
+    for r in on:
+        c = last.get(r.id)
+        shift = open_shifts.get(r.id)
+        out.append({
+            "id": r.id, "name": r.name,
+            "lat": c.lat if c else None, "lng": c.lng if c else None,
+            "checked_in_at": c.done_at.isoformat() if c else None,
+            "accuracy_m": c.accuracy_m if c else None,
+            "shift_started_at": shift.started_at.isoformat() if shift else None,
+            "on_job": busy.get(r.id),
+        })  # fmt: skip
+    return out
+
+
+def shop_pins(session: Session) -> list[dict]:
+    rows = session.execute(
+        select(Merchant.id, Merchant.shop_name, Merchant.pickup_lat, Merchant.pickup_lng).where(
+            Merchant.status == MerchantStatus.ACTIVE, Merchant.pickup_lat.is_not(None)
+        )
+    ).all()
+    return [{"id": i, "name": n, "lat": lat, "lng": lng} for i, n, lat, lng in rows]
+
+
+# --- Payments, receipts, applications, conversations ----------------------------------------
+
+
+def recent_requests(session: Session, limit: int = 200) -> list[tuple[PlanRequest, Merchant, str]]:
+    rows = session.execute(
+        select(PlanRequest, Merchant)
+        .join(Merchant, Merchant.id == PlanRequest.merchant_id)
+        .where(PlanRequest.status.in_(PAID + (PlanRequestStatus.PAYMENT_CLAIMED,)))
+        .order_by(func.coalesce(PlanRequest.approved_at, PlanRequest.paid_claimed_at).desc())
+        .limit(limit)
+    ).all()
+    return [(r, m, paid_with(session, r)) for r, m in rows]
+
+
+def recent_deposits(session: Session, limit: int = 100) -> list[tuple[Deposit, PlanRequest, Merchant]]:
+    return list(
+        session.execute(
+            select(Deposit, PlanRequest, Merchant)
+            .join(PlanRequest, PlanRequest.id == Deposit.plan_request_id)
+            .join(Merchant, Merchant.id == PlanRequest.merchant_id)
+            .order_by(Deposit.id.desc())
+            .limit(limit)
+        ).all()
+    )
+
+
+def recent_refunds(session: Session, limit: int = 100) -> list[tuple[Refund, PlanRequest, Merchant]]:
+    return list(
+        session.execute(
+            select(Refund, PlanRequest, Merchant)
+            .join(PlanRequest, PlanRequest.id == Refund.plan_request_id)
+            .join(Merchant, Merchant.id == PlanRequest.merchant_id)
+            .order_by(Refund.id.desc())
+            .limit(limit)
+        ).all()
+    )
+
+
+def receipts_page(session: Session, before: int | None, limit: int = 100) -> list[Receipt]:
+    q = select(Receipt).order_by(Receipt.id.desc()).limit(limit)
+    if before:
+        q = q.where(Receipt.id < before)
+    return list(session.execute(q).scalars())
+
+
+def applications(session: Session) -> tuple[list[RiderApplication], list[RiderApplication]]:
+    waiting = list(
+        session.execute(
+            select(RiderApplication)
+            .where(RiderApplication.status == ApplicationStatus.SUBMITTED)
+            .order_by(RiderApplication.id)
+        ).scalars()
+    )
+    decided = list(
+        session.execute(
+            select(RiderApplication)
+            .where(RiderApplication.status != ApplicationStatus.SUBMITTED)
+            .order_by(RiderApplication.decided_at.desc().nulls_last())
+            .limit(50)
+        ).scalars()
+    )
+    return waiting, decided
+
+
+STEP_LABELS = {
+    "onb:": "Registering a shop",
+    "plan:": "Choosing or paying for a plan",
+    "book:": "Booking a delivery",
+    "tin:": "Adding a tax number (TIN)",
+    "app:": "Applying to ride",
+    "r:": "Rider: on a job or handing over a bike",
+    "c:": "Customer: sharing the drop-off",
+}
+
+
+def step_label(step: str | None) -> str:
+    if not step:
+        return "Idle"
+    for prefix, label in STEP_LABELS.items():
+        if step.startswith(prefix):
+            return label
+    return step.split(":")[0].capitalize()
+
+
+def conversations(session: Session, limit: int = 200) -> list[tuple[Conversation, str]]:
+    rows = list(
+        session.execute(
+            select(Conversation).order_by(Conversation.last_inbound_at.desc().nulls_last()).limit(limit)
+        ).scalars()
+    )
+    phones = [c.phone for c in rows]
+    names = dict(session.execute(select(Merchant.phone, Merchant.shop_name).where(Merchant.phone.in_(phones))).all())
+    names.update(dict(session.execute(select(Rider.phone, Rider.name).where(Rider.phone.in_(phones))).all()))
+    return [(c, names.get(c.phone, "")) for c in rows]

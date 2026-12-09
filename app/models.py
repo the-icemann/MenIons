@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -29,9 +30,10 @@ from app.db import Base
 
 
 class MerchantStatus(StrEnum):
-    PENDING = "PENDING"
+    PENDING = "PENDING"  # registered; once paid, waiting for an admin to review the shop
     ACTIVE = "ACTIVE"
     SUSPENDED = "SUSPENDED"
+    REJECTED = "REJECTED"  # an admin turned the shop down after review; the payment is refunded
 
 
 class OrderStatus(StrEnum):
@@ -195,6 +197,13 @@ class Merchant(Base):
     bonus_drops_given: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     bonus_drops_left: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     bonus_drops_until: Mapped[datetime | None] = mapped_column(TZDateTime)
+    # Review of a new shop. Photos of what it sells (paths under MEDIA_DIR), sent at sign-up.
+    sample_photos: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    # A new shop's paid plan, waiting for the review: it starts when an admin approves the shop.
+    held_request_id: Mapped[int | None] = mapped_column(ForeignKey("plan_requests.id", use_alter=True))
+    reviewed_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    reviewed_by: Mapped[str | None] = mapped_column(Text)
+    review_note: Mapped[str | None] = mapped_column(Text)  # the reason, when turned down
 
 
 class PlanNotice(Base):
@@ -669,6 +678,49 @@ class WebhookEvent(Base):
     error: Mapped[str | None] = mapped_column(Text)
 
 
+class AdminUser(Base):
+    """Someone allowed into the web dashboard: their Google address is in ADMIN_EMAILS.
+    The row holds their authenticator-app secret (two-step login)."""
+
+    __tablename__ = "admin_users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    totp_secret: Mapped[str | None] = mapped_column(String(64))
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    # The last 30-second step a code was accepted for, so one code can't be used twice.
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+
+
+class AdminSession(Base):
+    """A signed-in browser. The cookie holds a random token; only its SHA-256 is stored."""
+
+    __tablename__ = "admin_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    admin_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="CASCADE"), index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(TZDateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(TZDateTime)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime)
+    # Set once the authenticator code is entered; until then only the code page opens.
+    mfa_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    failed_codes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class AppSetting(Base):
+    """Small values set from the dashboard, such as the Kapso inbox address."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
+
+
 class AdminAlert(Base):
     """Things a human must look at. Data only in milestone 1: nothing is sent yet."""
 
@@ -680,3 +732,19 @@ class AdminAlert(Base):
     rider_id: Mapped[int | None] = mapped_column(ForeignKey("riders.id"))
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
+
+
+class AdminEvent(Base):
+    """The dashboard's security trace: sign-ins (and refused or failed ones), sign-outs and
+    every decision an admin took there. Kept ADMIN_EVENT_DAYS (privacy.purge_old_data)."""
+
+    __tablename__ = "admin_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(TZDateTime, index=True)
+    # The Google address, also for refused ones (someone not in ADMIN_EMAILS tried).
+    email: Mapped[str | None] = mapped_column(String(254), index=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(300))
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")

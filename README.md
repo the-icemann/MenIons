@@ -166,6 +166,45 @@ swaps charged only to the company wallet; their 24-hour number for a stolen bike
 and whether fleet owners get an API or webhooks. With an API, `/locate` and `/lock` commands and automatic
 swap logging can be added behind a small connector, the way pawaPay plugs in.
 
+## Shop review
+
+A new shop sends 1–3 photos of what it sells during sign-up, then pays. The plan is **held**
+(`merchants.held_request_id`) until an admin reviews the shop on the dashboard: approving starts the plan
+from that moment (`app/merchants.py approve`); turning it down (`reject`, with a reason the shop is told)
+refunds the payment through pawaPay, or records a refund already sent by hand. A shop that has been
+reviewed before (ACTIVE) starts at once when it renews. Photos of a turned-down shop are deleted
+`DATA_RETENTION_DAYS` after the review, and on `/forget`.
+
+## Admin dashboard
+
+`<PUBLIC_BASE_URL>/admin` (`app/dashboard/`). Sign-in is Google (the address must be in `ADMIN_EMAILS`,
+verified by Google, or in `OWNER_EMAILS`) followed by a 6-digit code from an authenticator app, set up with a QR code on the
+first sign-in. Sessions are stored in `admin_sessions` (only a SHA-256 of the cookie), end after 12 hours
+or 2 hours idle, and after 5 wrong codes; every form carries a CSRF token. Lost phone:
+`python -m app.dashboard reset-2fa someone@example.com`. With `ENV=development` and no Google client,
+the login page offers a typed address instead (the code is still required).
+
+**Owners and staff.** `OWNER_EMAILS` may take decisions (approve or turn down shops and riders, which
+refunds, and connect the Kapso inbox); everyone else in `ADMIN_EMAILS` sees every page but the decision
+forms are hidden and refused (403, recorded and reported). With `OWNER_EMAILS` empty every admin is an
+owner.
+
+**Activity and alerts** (`app/dashboard/activity.py`, `/admin/activity`). `admin_events` records sign-ins,
+refused addresses, wrong codes, lock-outs, authenticator set-ups and resets, sign-outs and every decision,
+with the IP and browser; kept 365 days. Registrations (shops, rider applications) are read from their own
+tables. Sign-ins and warnings go to `ADMIN_PHONES` on WhatsApp; the same warning about the same address at
+most once per 30 minutes. On Railway the real address comes from the proxy (`scripts/start-railway.sh` trusts it).
+
+Pages: overview (waiting approvals, shops, riders on shift, money collected today / 7 days / month / all
+time, a 30-day chart, alerts); approvals (paid shops waiting for review, rider applications); merchants
+(plan history, drops and thank-you drops, payments, refunds, every receipt, deliveries, pickup pin, product
+photos); riders (shifts with start, check-in, lateness, end and deliveries, a map of GPS check-ins, the
+activity trail); the live map (riders on shift at their last check-in, shop pins); payments; receipts;
+conversations (Kapso's inbox embedded, plus the step each chat is on). Actions taken there are recorded
+with the admin's email. Money collected = completed pawaPay deposits + approved hand payments; net
+subtracts completed refunds. `TODO(kapso-docs)`: the inbox-embed response shape (an address can also be
+pasted).
+
 ## Privacy
 
 - **Notice:** `GET /privacy` (from `app/templates/privacy.html`). Shops agree when they tap
@@ -273,6 +312,9 @@ git-ignored.
 | `SHIFT_LAST_OFFER_MINUTES` | No new offers this close to the end of a rostered shift (default 30) |
 | `SPIRO_EMERGENCY_PHONE` | Spiro's number for a stolen bike, shown in the "possibly missing" alert |
 | `CHECKIN_MODE` | `soft` (default: ask) or `strict` (no new offers until checked in) |
+| `ADMIN_EMAILS` | Google addresses allowed into the dashboard (comma-separated) |
+| `OWNER_EMAILS` | Of those, who may take decisions; the rest are view-only. Empty: all admins are owners |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client (Web); redirect URI `<PUBLIC_BASE_URL>/admin/auth/callback` |
 
 The app refuses to start when:
 

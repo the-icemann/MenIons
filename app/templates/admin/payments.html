@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Payments{% endblock %}
+{% block content %}
+<h1>Payments</h1>
+<div class="panel scroll">
+  <table>
+    <thead><tr><th></th><th class="num">pawaPay</th><th class="num">By hand</th><th class="num">Collected</th><th class="num">Refunded</th><th class="num">Net</th></tr></thead>
+    <tbody>
+    {% for label, m in periods %}
+      <tr><th scope="row" style="text-transform:none;font-size:14px;color:inherit">{{ label }}</th>
+        <td class="num">{{ m.pawapay | ugx }}</td><td class="num">{{ m.by_hand | ugx }}</td>
+        <td class="num"><strong>{{ m.collected | ugx }}</strong></td><td class="num">{{ m.refunded | ugx }}</td>
+        <td class="num"><strong>{{ m.net | ugx }}</strong></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="small muted">Collected: plan payments received through pawaPay, plus payments sent by hand once an admin approved them. Refunded: money sent back.</p>
+
+<h2>Plan payments</h2>
+<div class="panel scroll">
+  {% if requests %}
+  <table>
+    <thead><tr><th>Paid</th><th>Shop</th><th>Plan</th><th class="num">Amount</th><th>Paid with</th><th>Status</th><th>Reference</th></tr></thead>
+    <tbody>
+    {% for r, m, how in requests %}
+      <tr>
+        <td class="small" style="white-space:nowrap">{{ (r.approved_at or r.paid_claimed_at) | when }}</td>
+        <td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a></td>
+        <td>{{ r.plan.replace('_', ' ').title() }}</td>
+        <td class="num">{{ r.amount_ugx | ugx }}</td>
+        <td class="small">{{ how }}</td>
+        <td><span class="pill {{ {'APPROVED': 'ok', 'REFUNDED': 'bad', 'PAYMENT_CLAIMED': 'warn'}.get(r.status, '') }}">{{ "claimed, not checked" if r.status == "PAYMENT_CLAIMED" else r.status.lower() }}</span>
+          {% if m.held_request_id == r.id %}<span class="pill warn">held for review</span>{% endif %}</td>
+        <td class="small">{{ r.momo_reference }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No payments yet.</p>{% endif %}
+</div>
+
+<h2>Mobile Money attempts (pawaPay)</h2>
+<div class="panel scroll">
+  {% if deposits %}
+  <table>
+    <thead><tr><th>When</th><th>Shop</th><th>From</th><th class="num">Amount</th><th>Status</th><th>Transaction</th></tr></thead>
+    <tbody>
+    {% for x, r, m in deposits %}
+      <tr><td class="small" style="white-space:nowrap">{{ x.created_at | when }}</td><td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a></td>
+        <td>{{ x.payer_phone | phone }}</td><td class="num">{{ x.amount_ugx | ugx }}</td>
+        <td><span class="pill {{ {'COMPLETED': 'ok', 'FAILED': 'bad'}.get(x.status, 'warn') }}">{{ x.status.lower() }}</span>{% if x.failure_code %} <span class="small muted">{{ x.failure_code }}</span>{% endif %}</td>
+        <td class="small">{{ x.provider_transaction_id or "-" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">None.</p>{% endif %}
+</div>
+
+<h2>Refunds</h2>
+<div class="panel scroll">
+  {% if refunds %}
+  <table>
+    <thead><tr><th>When</th><th>Shop</th><th class="num">Amount</th><th>How</th><th>Status</th><th>Reason</th><th>By</th></tr></thead>
+    <tbody>
+    {% for x, r, m in refunds %}
+      <tr><td class="small" style="white-space:nowrap">{{ x.created_at | when }}</td><td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a></td>
+        <td class="num">{{ x.amount_ugx | ugx }}</td><td>{{ x.method }}</td>
+        <td><span class="pill {{ {'COMPLETED': 'ok', 'FAILED': 'bad'}.get(x.status, 'warn') }}">{{ x.status.lower() }}</span></td>
+        <td class="small">{{ x.reason }}</td><td class="small">{{ x.requested_by }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">None.</p>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ r.name }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+{% endblock %}
+{% block content %}
+<p class="small"><a href="/admin/riders">← Riders</a></p>
+<h1>{{ r.name }}
+  {% if not r.active %}<span class="pill bad">removed</span>{% elif r.on_shift %}<span class="pill ok">on shift</span>{% else %}<span class="pill">off shift</span>{% endif %}
+</h1>
+
+<div class="two">
+  <div class="panel">
+    <dl class="facts">
+      <dt>WhatsApp</dt><dd><a href="https://wa.me/{{ r.phone.lstrip('+') }}" target="_blank" rel="noopener">{{ r.phone | phone }}</a></dd>
+      <dt>Driving permit</dt><dd>{{ r.permit_number or "-" }}</dd>
+      <dt>NIN</dt><dd>{{ r.national_id or "-" }}</dd>
+      <dt>Own plate</dt><dd>{{ r.plate or "none" }}</dd>
+      <dt>Company bike</dt><dd>{{ d.bike.code if d.bike else "none" }}{% if d.bike and d.bike.spiro_id %} <span class="small muted">(Spiro {{ d.bike.spiro_id }})</span>{% endif %}</dd>
+      <dt>Rotation group</dt><dd>{{ r.rotation_group or "not rostered" }}</dd>
+      <dt>Lives in</dt><dd>{{ r.home_area or "-" }}</dd>
+      <dt>Guarantor</dt><dd>{{ r.guarantor_name or "-" }}{% if r.guarantor_phone %} · {{ r.guarantor_phone | phone }}{% endif %}</dd>
+      <dt>Documents</dt><dd>{{ ("checked " ~ (r.documents_checked_at | when) ~ " by " ~ r.documents_checked_by) if r.documents_checked_at else "not recorded" }}</dd>
+    </dl>
+  </div>
+  <div>
+    {% if points %}
+    <div id="checkins" class="map"></div>
+    <p class="small muted">Check-ins from the GPS link (latest in green). Older than {{ exact_days }} days are rounded to about 1 km.</p>
+    {% else %}<div class="panel muted">No GPS check-ins yet.</div>{% endif %}
+  </div>
+</div>
+
+<div class="grid" style="margin-top:12px">
+  <div class="panel stat"><div class="label">Delivered</div><div class="value">{{ d.totals.delivered }}</div></div>
+  <div class="panel stat"><div class="label">Failed</div><div class="value">{{ d.totals.failed }}</div></div>
+  <div class="panel stat"><div class="label">Shifts</div><div class="value">{{ d.totals.shifts }}</div></div>
+  <div class="panel stat"><div class="label">Late starts</div><div class="value">{{ d.totals.late }}</div></div>
+</div>
+
+<h2>Shifts</h2>
+<div class="panel scroll">
+  {% if d.shifts %}
+  <table>
+    <thead><tr><th>Day</th><th>Shift</th><th>Started</th><th>Check-in</th><th>Ended</th><th class="num">Delivered</th><th class="num">Failed</th></tr></thead>
+    <tbody>
+    {% for row in d.shifts %}{% set s = row.shift %}
+      <tr>
+        <td>{{ s.day.strftime('%a %d %b') }}</td>
+        <td>{{ s.kind }}{% if s.scheduled_start %} <span class="small muted">{{ s.scheduled_start | time }}–{{ s.scheduled_end | time }}</span>{% endif %}</td>
+        <td>{{ s.started_at | time }} <span class="small muted">via {{ s.start_source }}</span>{% if s.late_minutes %} <span class="pill warn">{{ s.late_minutes }} min late</span>{% endif %}</td>
+        <td class="small">{% if row.check_in %}{{ row.check_in.done_at | time }}{% if row.check_in.accuracy_m %} · ±{{ row.check_in.accuracy_m | round | int }} m{% endif %}{% else %}<span class="muted">none</span>{% endif %}</td>
+        <td>{% if s.ended_at %}{{ s.ended_at | time }} <span class="small muted">{{ s.end_reason.replace('_', ' ') }}</span>{% else %}<span class="pill ok">still on</span>{% endif %}</td>
+        <td class="num">{{ row.delivered }}</td>
+        <td class="num">{{ row.failed }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No shifts yet.</p>{% endif %}
+</div>
+
+<h2>Deliveries</h2>
+<div class="panel scroll">
+  {% if d.deliveries %}
+  <table>
+    <thead><tr><th>Order</th><th>Shop</th><th>Status</th><th>Finished</th></tr></thead>
+    <tbody>
+    {% for o, closed, shop in d.deliveries %}
+      <tr><td>{{ o.code }}</td><td>{{ shop }}</td>
+        <td><span class="pill {{ {'DELIVERED': 'ok', 'FAILED': 'bad', 'CANCELLED': ''}.get(o.status, 'warn') }}">{{ o.status.replace('_', ' ').lower() }}</span></td>
+        <td class="small">{{ closed | when }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No deliveries yet.</p>{% endif %}
+</div>
+
+<h2>Activity</h2>
+<div class="panel scroll">
+  {% if d.events %}
+  <table>
+    <thead><tr><th>When</th><th>What</th><th>By</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for e in d.events %}
+      <tr><td class="small" style="white-space:nowrap">{{ e.at | when }}</td><td>{{ e.kind.replace('_', ' ') }}</td>
+        <td class="small">{{ e.actor }}{% if e.actor_id and e.actor != 'rider' %} ({{ e.actor_id }}){% endif %}</td>
+        <td class="small muted">{% for k, v in e.data.items() %}{{ k.replace('_', ' ') }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">Nothing yet.</p>{% endif %}
+</div>
+<p class="small muted">Live bike positions from Spiro will appear here once that connection is built.</p>
+{% endblock %}
+{% block scripts %}
+{% if points %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script id="points" type="application/json">{{ points | tojson }}</script>
+<script>
+  (function () {
+    if (!window.L) return;
+    var points = JSON.parse(document.getElementById("points").textContent);
+    var map = L.map("checkins");
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+    var bounds = [];
+    points.forEach(function (p, i) {
+      var latest = i === 0;
+      L.circleMarker([p.lat, p.lng], { radius: latest ? 9 : 6, color: latest ? "#1f6f4a" : "#6b7280", fillOpacity: latest ? .8 : .4 })
+        .addTo(map).bindPopup(p.at + (p.accuracy ? " · ±" + Math.round(p.accuracy) + " m" : ""));
+      bounds.push([p.lat, p.lng]);
+    });
+    if (bounds.length === 1) map.setView(bounds[0], 15); else map.fitBounds(bounds, { padding: [24, 24], maxZoom: 16 });
+  })();
+</script>
+{% endif %}
+{% endblock %}

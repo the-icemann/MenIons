@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<h1>Overview</h1>
+<div class="grid">
+  <a class="panel stat" href="/admin/approvals" style="color:inherit">
+    <div class="label">Waiting for approval</div>
+    <div class="value">{{ o.awaiting_shops + o.awaiting_riders }}</div>
+    <div class="sub">{{ o.awaiting_shops }} shop(s) · {{ o.awaiting_riders }} rider(s)</div>
+  </a>
+  <a class="panel stat" href="/admin/merchants?status=ACTIVE" style="color:inherit">
+    <div class="label">Active shops</div><div class="value">{{ o.active_shops }}</div>
+  </a>
+  <a class="panel stat" href="/admin/map" style="color:inherit">
+    <div class="label">Riders on shift</div><div class="value">{{ o.riders_on_shift }}</div>
+  </a>
+  <div class="panel stat">
+    <div class="label">Deliveries</div><div class="value">{{ o.delivered_today }}</div>
+    <div class="sub">delivered today · {{ o.open_orders }} in progress</div>
+  </div>
+</div>
+
+<h2>Money collected from merchants</h2>
+<div class="grid">
+  {% for label, m in periods %}
+  <div class="panel stat">
+    <div class="label">{{ label }}</div>
+    <div class="value">{{ m.net | ugx }}</div>
+    <div class="sub">{{ m.collected | ugx }} in{% if m.refunded %} · {{ m.refunded | ugx }} refunded{% endif %}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="panel" style="margin-top:12px">
+  <div class="small muted" style="margin-bottom:8px">Collected per day, last 30 days</div>
+  <div class="bars" role="img" aria-label="Money collected per day over the last 30 days">
+    {% for day, amount in daily %}
+    <div style="height: {{ (amount / daily_max * 100) | round(1) }}%" title="{{ day.strftime('%a %d %b') }}: {{ amount | ugx }}"></div>
+    {% endfor %}
+  </div>
+  <div class="small muted" style="display:flex;justify-content:space-between;margin-top:4px">
+    <span>{{ daily[0][0].strftime('%d %b') }}</span><span>today</span>
+  </div>
+</div>
+
+<h2>Recent alerts</h2>
+<div class="panel scroll">
+  {% if o.alerts %}
+  <table class="stack">
+    <thead><tr><th>When</th><th>What</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for a in o.alerts %}
+      <tr>
+        <td class="small" style="white-space:nowrap">{{ a.at | when }}</td>
+        <td><span class="pill warn">{{ a.kind.replace('_', ' ') }}</span></td>
+        <td class="small">
+          {% if a.data.get('text') %}<div class="alert-text">{{ a.data['text'] }}</div>{% endif %}
+          <div class="muted">{% for k, v in a.data.items() if k != 'text' %}{{ k.replace('_', ' ') }}: {{ v if v is not string else v.replace('_', ' ') }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">Nothing needs attention.</p>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "auth_base.html" %}
+{% block title %}Two-step sign-in{% endblock %}
+{% block content %}
+{% if setup %}
+  <h1>Set up your authenticator app</h1>
+  <p>Scan this with Google Authenticator, Microsoft Authenticator or Authy, then type the 6-digit code it shows.</p>
+  <div class="qr" aria-label="QR code for the authenticator app">{{ qr | safe }}</div>
+  <p class="small">Can't scan? Enter this key by hand:<br><code>{{ secret }}</code></p>
+{% else %}
+  <h1>Enter your code</h1>
+  <p>Open your authenticator app and type the 6-digit code for {{ company }} ({{ email }}).</p>
+{% endif %}
+{% if error == "code" %}<div class="error">That code didn't match. Codes change every 30 seconds; use the current one.</div>{% endif %}
+<form method="post" action="/admin/2fa">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input class="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus aria-label="6-digit code">
+  <button class="btn" type="submit">{{ "Turn on and continue" if setup else "Continue" }}</button>
+</form>
+<hr>
+<form method="post" action="/admin/logout"><button class="btn" style="background:none;color:inherit;border-color:var(--line)" type="submit">Use another account</button></form>
+{% endblock %}

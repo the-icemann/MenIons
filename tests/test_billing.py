@@ -6,7 +6,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app import billing, efris, messaging, payments, plans, worker
+from app import billing, efris, merchants, messaging, payments, plans, worker
 from app.config import get_settings
 from app.messaging import take_outbox
 from app.models import (
@@ -105,11 +105,16 @@ def test_pay_by_pin_prompt_starts_the_plan_and_the_fdn_brings_the_receipt(sessio
     gateway.complete(deposit.deposit_id)
     result, out = run(session, billing.check_deposit, deposit, T0 + timedelta(minutes=2))
     assert result == "approved"
-    assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 20
+    # A new shop: the money is in, the plan waits for the review.
+    assert merchant.status == MerchantStatus.PENDING and merchant.held_request_id == request.id
     assert request.status == "APPROVED" and request.approved_by == f"pawapay:{deposit.deposit_id}"
-    assert "m:book" in rows(out, merchant.phone) and "EFRIS number follows" in body(out, merchant.phone)
+    assert "We're now checking" in body(out, merchant.phone) and "EFRIS number follows" in body(out, merchant.phone)
     admin = body(out, ADMIN)
-    assert "New shop now ACTIVE" in admin and f"/fdn {request.momo_reference}" in admin and "TIN: none" in admin
+    assert f"/admin/merchants/{merchant.id}" in admin and f"/fdn {request.momo_reference}" in admin
+    assert "TIN: none" in admin
+    _, out = run(session, merchants.approve, merchant, "boss", T0 + timedelta(minutes=30))
+    assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 20
+    assert "m:book" in rows(out, merchant.phone)
     doc = session.execute(select(FiscalDocument).where(FiscalDocument.plan_request_id == request.id)).scalar_one()
     assert doc.status == "PENDING" and session.query(Receipt).count() == 0
 
@@ -228,8 +233,8 @@ def test_manual_mode_is_unchanged(session):
     out = tap(session, merchant.phone, f"paid:{request.id}")
     assert f"/approve {request.momo_reference}" in body(out, ADMIN)
     out = say(session, ADMIN, f"/approve {request.momo_reference}")
-    assert merchant.status == MerchantStatus.ACTIVE and "EFRIS still owed" in body(out, ADMIN)
-    assert "EFRIS number follows" in body(out, merchant.phone)
+    assert merchant.held_request_id == request.id and "EFRIS still owed" in body(out, ADMIN)
+    assert "approve the shop" in body(out, ADMIN) and "EFRIS number follows" in body(out, merchant.phone)
     assert request.momo_reference in body(say(session, ADMIN, "/fiscal"), ADMIN)
 
 
@@ -250,7 +255,7 @@ def test_callback_checks_with_pawapay_and_starts_the_plan(session, client, gatew
     gateway.complete(deposit.deposit_id)
     assert client.post(CALLBACK, json=fake).status_code == 200
     session.refresh(merchant)
-    assert merchant.status == MerchantStatus.ACTIVE and merchant.plan == "weekly_gold"
+    assert request.status == "APPROVED" and merchant.held_request_id == request.id
 
 
 def test_callback_when_pawapay_is_unreachable_asks_for_a_retry(session, client, gateway):
@@ -334,6 +339,7 @@ def _paid_by_pin(session, gateway):
     deposit = only_deposit(session, request)
     gateway.complete(deposit.deposit_id)
     run(session, billing.check_deposit, deposit)
+    run(session, merchants.approve, merchant, "boss", T0)
     return merchant, request, deposit
 
 
@@ -526,7 +532,7 @@ def test_check_payment_button(session, gateway):
     assert "Waiting for you to approve" in body(out, merchant.phone)
     gateway.complete(deposit.deposit_id)
     out = tap(session, merchant.phone, f"chk:{deposit.id}")
-    assert merchant.status == MerchantStatus.ACTIVE and "Payment received" in body(out, merchant.phone)
+    assert merchant.held_request_id == request.id and "Payment received" in body(out, merchant.phone)
 
 
 def test_manual_mode_never_reaches_pawapay(session, monkeypatch):
@@ -553,9 +559,9 @@ def test_manual_mode_never_reaches_pawapay(session, monkeypatch):
 
 
 def test_batches_checkpoint_after_each_item_and_survive_a_bad_one(session, gateway, monkeypatch):
-    merchants = [new_shop(session, phone=f"+25677200011{i}") for i in range(3)]
+    shops = [new_shop(session, phone=f"+25677200011{i}") for i in range(3)]
     deposits = []
-    for m in merchants:
+    for m in shops:
         request, _ = choose_and_pay(session, m)
         tap(session, m.phone, f"pay:{request.id}")
         deposits.append(only_deposit(session, request))
@@ -571,7 +577,7 @@ def test_batches_checkpoint_after_each_item_and_survive_a_bad_one(session, gatew
     checkpoints = []
     done = billing.poll_deposits(session, T0 + timedelta(minutes=5), lambda s: checkpoints.append(1))
     assert done == 2 and len(checkpoints) == 3
-    assert [m.status for m in merchants] == [MerchantStatus.ACTIVE, MerchantStatus.PENDING, MerchantStatus.ACTIVE]
+    assert [m.held_request_id is not None for m in shops] == [True, False, True]
 
 
 def test_an_fdn_that_cannot_be_recorded_alerts_and_is_never_reissued(session):

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Merchants{% endblock %}
+{% block content %}
+<h1>Merchants</h1>
+<div class="tabs">
+  {% for key, label in [("", "All"), ("review", "Waiting for review"), ("ACTIVE", "Active"), ("PENDING", "Pending"), ("SUSPENDED", "Suspended"), ("REJECTED", "Turned down")] %}
+  <a href="/admin/merchants{{ '?status=' ~ key if key }}" class="{{ 'on' if status == key }}">{{ label }}</a>
+  {% endfor %}
+</div>
+<div class="panel scroll">
+  {% if rows %}
+  <table>
+    <thead><tr><th>Shop</th><th>Status</th><th>Plan</th><th class="num">Drops left</th><th>Plan ends</th><th class="num">Paid in total</th><th>Joined</th></tr></thead>
+    <tbody>
+    {% for m in rows %}
+      <tr>
+        <td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a><div class="small muted">{{ m.owner_name }} · {{ m.phone | phone }}</div></td>
+        <td>
+          {% if m.status == "PENDING" and m.held_request_id %}<span class="pill warn">waiting for review</span>
+          {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ m.status.lower() }}</span>{% endif %}
+        </td>
+        <td>{{ m.plan.replace('_', ' ').title() if m.plan else "-" }}</td>
+        <td class="num">{{ m.drops_left if m.drops_left is not none else "-" }}{% if m.bonus_drops_left %} <span class="small muted">+{{ m.bonus_drops_left }} 🎁</span>{% endif %}</td>
+        <td class="small">{{ m.plan_ends | when }}</td>
+        <td class="num">{{ paid.get(m.id, 0) | ugx }}</td>
+        <td class="small">{{ m.created_at | day }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No merchants here.</p>{% endif %}
+</div>
+{% endblock %}

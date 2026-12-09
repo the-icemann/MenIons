@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Application · {{ a.name }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/admin/approvals">← Approvals</a></p>
+<h1>Rider application: {{ a.name }}
+  <span class="pill {{ {'APPROVED': 'ok', 'REJECTED': 'bad'}.get(a.status, 'warn') }}">{{ a.status.lower() }}</span></h1>
+
+{% if a.status == "SUBMITTED" %}
+<div class="panel" style="border-color: var(--warn); margin-bottom: 16px">
+  <p style="margin-top:0">Check the permit, ID and LC1 letter against the photos, and call the guarantor, before approving.
+    Approving records the documents as checked by you.</p>
+  {% if owner %}
+  <div class="two">
+    <form method="post" action="/admin/applications/{{ a.id }}/approve">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit">Approve rider</button>
+    </form>
+    <form method="post" action="/admin/applications/{{ a.id }}/reject">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="small muted" for="reason">Reason (the applicant is told it)</label>
+      <input type="text" id="reason" name="reason" required maxlength="300">
+      <button class="btn danger" type="submit" style="margin-top:8px">Turn down</button>
+    </form>
+  </div>
+  {% else %}<p class="small muted" style="margin:0">You have view-only access. Only an owner can approve or turn down a rider.</p>{% endif %}
+</div>
+{% elif a.decided_at %}
+<div class="flash">{{ a.status.capitalize() }} by {{ a.decided_by }} on {{ a.decided_at | when }}{% if a.reason %}: {{ a.reason }}{% endif %}</div>
+{% endif %}
+
+<div class="panel">
+  <dl class="facts">
+    <dt>Phone</dt><dd>{{ a.phone | phone }}</dd>
+    <dt>Driving permit</dt><dd>{{ a.permit_number or "-" }}</dd>
+    <dt>NIN</dt><dd>{{ a.national_id or "-" }}</dd>
+    <dt>Number plate</dt><dd>{{ a.plate or "none (will ride a company bike)" }}</dd>
+    <dt>Lives in</dt><dd>{{ a.home_area or "-" }}</dd>
+    <dt>Guarantor</dt><dd>{{ a.guarantor_name or "-" }}{% if a.guarantor_phone %} · <a href="tel:{{ a.guarantor_phone }}">{{ a.guarantor_phone | phone }}</a>{% endif %}</dd>
+    <dt>Applied</dt><dd>{{ a.submitted_at | when }}</dd>
+  </dl>
+</div>
+
+<h2>Documents</h2>
+{% if photos %}
+<div class="photos">
+  {% for kind, label in photos %}
+  <figure style="margin:0">
+    <a href="/admin/applications/{{ a.id }}/photos/{{ kind }}" target="_blank"><img src="/admin/applications/{{ a.id }}/photos/{{ kind }}" alt="{{ label }} sent by the applicant" loading="lazy"></a>
+    <figcaption class="small muted">{{ label }}</figcaption>
+  </figure>
+  {% endfor %}
+</div>
+{% else %}<p class="muted">{{ "Deleted (data clean-up)." if a.purged_at else "No photos." }}</p>{% endif %}
+{% endblock %}

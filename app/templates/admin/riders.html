@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Riders{% endblock %}
+{% block content %}
+<h1>Riders</h1>
+<div class="panel scroll">
+  {% if rows %}
+  <table>
+    <thead><tr><th>Rider</th><th>Now</th><th>Bike / group</th><th>Last check-in</th><th class="num">Delivered</th><th>Documents</th></tr></thead>
+    <tbody>
+    {% for r in rows %}{% set c = last.get(r.id) %}
+      <tr>
+        <td><a href="/admin/riders/{{ r.id }}">{{ r.name }}</a><div class="small muted">{{ r.phone | phone }}</div></td>
+        <td>{% if not r.active %}<span class="pill bad">removed</span>{% elif r.on_shift %}<span class="pill ok">on shift</span>{% else %}<span class="pill">off</span>{% endif %}</td>
+        <td class="small">{{ "bike #" ~ r.bike_id if r.bike_id else "own / none" }}{% if r.rotation_group %} · group {{ r.rotation_group }}{% endif %}</td>
+        <td class="small">{{ c.done_at | when if c else "never" }}</td>
+        <td class="num">{{ delivered.get(r.id, 0) }}</td>
+        <td class="small">{{ "checked " ~ (r.documents_checked_at | day) if r.documents_checked_at else "not recorded" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No riders yet.</p>{% endif %}
+</div>
+{% endblock %}
