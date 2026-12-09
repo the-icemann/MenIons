@@ -72,8 +72,8 @@ ALERT_QUIET = timedelta(minutes=30)
 
 
 def client_ip(request: Request | None) -> str | None:
-    """The browser's address. Behind Railway's proxy this is right only when uvicorn trusts the
-    proxy's X-Forwarded-For (FORWARDED_ALLOW_IPS, see LAUNCH-STEPS)."""
+    """The browser's address. On Railway uvicorn takes it from the proxy's X-Forwarded-For
+    (scripts/start-railway.sh)."""
     return request.client.host if request is not None and request.client else None
 
 
