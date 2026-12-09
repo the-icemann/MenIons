@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Conversations{% endblock %}
+{% block head %}<style> .inbox { width: 100%; height: 72vh; min-height: 480px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); } </style>{% endblock %}
+{% block content %}
+<h1>Conversations</h1>
+
+<h2>WhatsApp inbox (Kapso)</h2>
+{% if embed %}
+  <iframe class="inbox" src="{{ embed }}" title="Kapso WhatsApp inbox" allow="clipboard-write" referrerpolicy="strict-origin"></iframe>
+  {% if owner %}
+  <form method="post" action="/admin/conversations/kapso/remove" style="margin-top:8px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn small" type="submit">Remove the inbox from the dashboard</button>
+  </form>
+  {% endif %}
+{% else %}
+  <div class="panel">
+    <p style="margin-top:0">Show Kapso's inbox here: every WhatsApp conversation with the messages, buttons tapped and media, as Kapso sees them.</p>
+    {% if not owner %}<p class="small muted" style="margin:0">You have view-only access. Only an owner can connect it.</p>{% else %}
+    <form method="post" action="/admin/conversations/kapso">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if can_connect %}
+        <button class="btn primary" type="submit">Connect the Kapso inbox</button>
+        <p class="small muted">Creates an inbox view for our WhatsApp number in Kapso, allowed only on this site.</p>
+      {% else %}
+        <p class="small muted">Automatic connection needs WHATSAPP_PROVIDER=kapso with KAPSO_API_KEY and WHATSAPP_PHONE_NUMBER_ID.
+          Or create an inbox embed in the Kapso dashboard and paste its address:</p>
+      {% endif %}
+      <details {{ "open" if not can_connect }}>
+        <summary class="small">Paste an inbox embed address instead</summary>
+        <input type="text" name="embed_url" placeholder="https://…" style="margin:8px 0">
+        <button class="btn" type="submit">Save</button>
+      </details>
+    </form>
+    {% endif %}
+  </div>
+{% endif %}
+
+<h2>What the bot is doing with each person</h2>
+<p class="small muted">The step each chat is on: where someone is in registering, booking, paying or a rider job. Messages themselves are in the inbox above.</p>
+<div class="panel scroll">
+  {% if rows %}
+  <table>
+    <thead><tr><th>Who</th><th>Role</th><th>Now</th><th>Step</th><th>Last message</th></tr></thead>
+    <tbody>
+    {% for c, name in rows %}
+      <tr>
+        <td>{{ name or (c.phone | phone) }}{% if name %}<div class="small muted">{{ c.phone | phone }}</div>{% endif %}</td>
+        <td><span class="pill">{{ c.role.replace('_', ' ') }}</span></td>
+        <td>{{ label(c.step) }}</td>
+        <td class="small muted">{{ c.step or "" }}</td>
+        <td class="small" style="white-space:nowrap">{{ c.last_inbound_at | when }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No conversations yet.</p>{% endif %}
+</div>
+{% endblock %}

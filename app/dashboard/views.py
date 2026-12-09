@@ -1,0 +1,597 @@
+"""The web dashboard at /admin: sign-in, approvals, merchants, riders, the live map, money,
+receipts and WhatsApp conversations."""
+
+from __future__ import annotations
+
+import logging
+import secrets
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote, urlparse
+
+import httpx
+import segno
+from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import merchants as shops
+from app import riders as rider_apps
+from app.bots.common import local_phone, ugx
+from app.clock import KAMPALA, utcnow
+from app.config import get_settings
+from app.dashboard import activity, auth, data, totp
+from app.db import get_session
+from app.messaging import deliver, discard_outbox, take_outbox
+from app.models import AdminSession, AdminUser, AppSetting, Merchant, Rider, RiderApplication
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/admin")
+templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates" / "admin"))
+HEADERS = {
+    "Cache-Control": "private, no-store",
+    "X-Robots-Tag": "noindex",
+    "Referrer-Policy": "strict-origin",  # map tiles need our origin; paths never leave the site
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+}
+KAPSO_PLATFORM = "https://api.kapso.ai/platform/v1"
+KAPSO_EMBED_KEY = "kapso_inbox_embed_url"
+
+
+def _when(at: datetime | None, fmt: str = "%d %b %Y %H:%M") -> str:
+    return at.astimezone(KAMPALA).strftime(fmt) if at else "-"
+
+
+templates.env.filters.update(
+    ugx=lambda v: ugx(int(v or 0)),
+    when=_when,
+    time=lambda at: _when(at, "%H:%M"),
+    day=lambda at: _when(at, "%a %d %b"),
+    phone=lambda p: local_phone(p) if p else "-",
+)
+
+
+def install(app: FastAPI) -> None:
+    app.include_router(router)
+
+    @app.exception_handler(auth.NeedsLogin)
+    def _to_login(request: Request, exc: auth.NeedsLogin):
+        return RedirectResponse(exc.to, status_code=303, headers=HEADERS)
+
+
+def _render(request: Request, name: str, context: dict, status_code: int = 200) -> HTMLResponse:
+    context.setdefault("company", get_settings().company_name)
+    context.setdefault("msg", request.query_params.get("msg", "")[:200])
+    signed = context.get("signed")
+    context.setdefault("owner", signed is not None and auth.is_owner(signed.admin.email))
+    return templates.TemplateResponse(request, name, context, status_code=status_code, headers=HEADERS)
+
+
+def _page(session: Session, request: Request) -> auth.Signed:
+    signed = auth.require(session, request, utcnow())
+    session.commit()  # keeps last_seen_at
+    return signed
+
+
+def _form_guard(session: Session, request: Request, csrf: str) -> auth.Signed:
+    signed = auth.require(session, request, utcnow())
+    if not auth.check_csrf(signed, csrf):
+        raise HTTPException(status_code=403, detail="This form expired. Go back, reload the page and try again.")
+    return signed
+
+
+def _owner_guard(session: Session, request: Request, csrf: str, action: str) -> auth.Signed:
+    """Forms that take a decision: owners only. Staff trying one is recorded and reported."""
+    signed = _form_guard(session, request, csrf)
+    if not auth.is_owner(signed.admin.email):
+        now = utcnow()
+        discard_outbox(session)
+        activity.record(session, request, "not_permitted", signed.admin.email, now, action=action)
+        _commit_and_send(session, now)
+        raise HTTPException(status_code=403, detail="Only an owner can do this. Ask one of the owners.")
+    return signed
+
+
+def _back(to: str, msg: str) -> RedirectResponse:
+    return RedirectResponse(f"{to}?msg={quote(msg)}", status_code=303, headers=HEADERS)
+
+
+def _commit_and_send(session: Session, now: datetime) -> None:
+    session.commit()
+    deliver(session, take_outbox(session), now)
+
+
+def _photo(raw: str | None) -> FileResponse:
+    if not raw or raw.startswith(("http:", "https:", "whatsapp-media:")):
+        raise HTTPException(status_code=404, detail="Not found")
+    folder = Path(get_settings().media_dir).resolve()
+    path = Path(raw).resolve()
+    if not path.is_relative_to(folder) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(path, media_type="image/jpeg", headers=HEADERS)
+
+
+def _cookie(response: Response, name: str, value: str, max_age: int, path: str = "/admin") -> None:
+    response.set_cookie(
+        name, value, max_age=max_age, path=path, httponly=True, secure=auth.secure_cookies(), samesite="lax"
+    )
+
+
+# --- Signing in --------------------------------------------------------------------------------
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, session: Session = Depends(get_session)):
+    signed = auth.current(session, request, utcnow())
+    if signed is not None and signed.session.mfa_at is not None:
+        return RedirectResponse("/admin", status_code=303, headers=HEADERS)
+    s = get_settings()
+    return _render(request, "login.html", {
+        "google": auth.google_configured(),
+        "dev": auth.dev_login_allowed(),
+        "nobody": not s.admin_email_list,
+        "error": request.query_params.get("error", ""),
+    })  # fmt: skip
+
+
+@router.get("/auth/google")
+def google_start():
+    if not auth.google_configured():
+        return RedirectResponse("/admin/login?error=google", status_code=303, headers=HEADERS)
+    state = secrets.token_urlsafe(24)
+    response = RedirectResponse(auth.google_login_url(state), status_code=303, headers=HEADERS)
+    _cookie(response, auth.STATE_COOKIE, state, 600, path="/admin/auth")
+    return response
+
+
+def _signed_in(session: Session, email: str) -> RedirectResponse:
+    token = auth.start_session(session, email, utcnow())
+    session.commit()
+    response = RedirectResponse("/admin/2fa", status_code=303, headers=HEADERS)
+    _cookie(response, auth.SESSION_COOKIE, token, auth.SESSION_HOURS * 3600)
+    response.delete_cookie(auth.STATE_COOKIE, path="/admin/auth")
+    return response
+
+
+@router.get("/auth/callback")
+def google_callback(
+    request: Request, code: str = "", state: str = "", session: Session = Depends(get_session)
+):
+    expected = request.cookies.get(auth.STATE_COOKIE, "")
+    if not code or not state or not expected or not secrets.compare_digest(state, expected):
+        return RedirectResponse("/admin/login?error=state", status_code=303, headers=HEADERS)
+    email = auth.google_email(code)
+    if email is None:
+        activity.record(session, request, "google_failed", None, utcnow())
+        session.commit()
+        return RedirectResponse("/admin/login?error=google", status_code=303, headers=HEADERS)
+    if not auth.allowed(email):
+        log.warning("dashboard sign-in refused for %s", email)
+        activity.record(session, request, "refused", email, utcnow())
+        _commit_and_send(session, utcnow())
+        return RedirectResponse("/admin/login?error=denied", status_code=303, headers=HEADERS)
+    return _signed_in(session, email)
+
+
+@router.post("/auth/dev")
+def dev_login(request: Request, email: str = Form(""), session: Session = Depends(get_session)):
+    """On a laptop without Google set up: type an address from ADMIN_EMAILS. The
+    authenticator code is still required. Never available outside ENV=development."""
+    if not auth.dev_login_allowed() or not auth.allowed(email):
+        if auth.dev_login_allowed() and email.strip():
+            activity.record(session, request, "refused", email[:254], utcnow(), how="typed address")
+            _commit_and_send(session, utcnow())
+        return RedirectResponse("/admin/login?error=denied", status_code=303, headers=HEADERS)
+    return _signed_in(session, email)
+
+
+@router.get("/2fa", response_class=HTMLResponse)
+def two_step_page(request: Request, session: Session = Depends(get_session)):
+    signed = auth.current(session, request, utcnow())
+    if signed is None:
+        return RedirectResponse("/admin/login", status_code=303, headers=HEADERS)
+    if signed.session.mfa_at is not None:
+        return RedirectResponse("/admin", status_code=303, headers=HEADERS)
+    admin = signed.admin
+    setup = admin.totp_enabled_at is None
+    qr = uri = None
+    if setup:
+        if not admin.totp_secret:
+            admin.totp_secret = totp.new_secret()
+        uri = totp.provisioning_uri(admin.totp_secret, admin.email, get_settings().company_name)
+        qr = segno.make(uri, error="m").svg_inline(scale=5, border=2, dark="#111", light="#fff")
+    session.commit()
+    return _render(request, "twostep.html", {
+        "setup": setup, "qr": qr, "secret": admin.totp_secret if setup else None, "email": admin.email,
+        "csrf": signed.session.csrf_token, "error": request.query_params.get("error", ""),
+    })  # fmt: skip
+
+
+@router.post("/2fa")
+def two_step_submit(
+    request: Request, code: str = Form(""), csrf: str = Form(""), session: Session = Depends(get_session)
+):
+    now = utcnow()
+    signed = auth.current(session, request, now)
+    if signed is None or not auth.check_csrf(signed, csrf):
+        return RedirectResponse("/admin/login", status_code=303, headers=HEADERS)
+    admin = session.execute(
+        select(AdminUser).where(AdminUser.id == signed.admin.id).with_for_update()
+    ).scalar_one()
+    step = totp.verify(admin.totp_secret or "", code, now.timestamp(), admin.totp_last_step)
+    if step is None:
+        row: AdminSession = signed.session
+        row.failed_codes += 1
+        if row.failed_codes >= auth.MAX_FAILED_CODES:
+            activity.record(session, request, "locked_out", admin.email, now)
+            session.delete(row)
+            _commit_and_send(session, now)
+            return RedirectResponse("/admin/login?error=codes", status_code=303, headers=HEADERS)
+        activity.record(session, request, "wrong_code", admin.email, now, attempt=row.failed_codes)
+        session.commit()
+        return RedirectResponse("/admin/2fa?error=code", status_code=303, headers=HEADERS)
+    admin.totp_last_step = step
+    if admin.totp_enabled_at is None:
+        activity.record(session, request, "two_step_set_up", admin.email, now)
+    admin.totp_enabled_at = admin.totp_enabled_at or now
+    activity.record(session, request, "signed_in", admin.email, now)
+    admin.last_login_at = now
+    signed.session.mfa_at = now
+    signed.session.csrf_token = secrets.token_urlsafe(24)
+    _commit_and_send(session, now)
+    return RedirectResponse("/admin", status_code=303, headers=HEADERS)
+
+
+@router.post("/logout")
+def logout(request: Request, session: Session = Depends(get_session)):
+    signed = auth.current(session, request, utcnow())
+    if signed is not None and signed.session.mfa_at is not None:
+        activity.record(session, request, "signed_out", signed.admin.email, utcnow())
+    auth.sign_out(session, request)
+    session.commit()
+    response = RedirectResponse("/admin/login", status_code=303, headers=HEADERS)
+    response.delete_cookie(auth.SESSION_COOKIE, path="/admin")
+    return response
+
+
+# --- Overview and approvals ------------------------------------------------------------------
+
+
+@router.get("", response_class=HTMLResponse)
+def overview(request: Request, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    now = utcnow()
+    daily = data.daily_collected(session, now)
+    return _render(request, "overview.html", {
+        "signed": signed, "nav": "overview", "o": data.overview(session, now),
+        "periods": data.money_periods(session, now), "daily": daily,
+        "daily_max": max([v for _, v in daily] + [1]),
+    })  # fmt: skip
+
+
+@router.get("/approvals", response_class=HTMLResponse)
+def approvals(request: Request, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    waiting, decided = data.applications(session)
+    held = shops.awaiting_review(session)
+    return _render(request, "approvals.html", {
+        "signed": signed, "nav": "approvals", "shops": held, "applications": waiting, "decided": decided,
+        "held_requests": {m.id: data.merchant_detail(session, m, utcnow()).held for m in held},
+    })  # fmt: skip
+
+
+# --- Merchants ---------------------------------------------------------------------------------
+
+
+@router.get("/merchants", response_class=HTMLResponse)
+def merchant_list(request: Request, status: str = "", session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    rows = data.merchants(session, status or None)
+    return _render(request, "merchants.html", {
+        "signed": signed, "nav": "merchants", "rows": rows, "status": status,
+        "paid": data.merchant_paid_totals(session, [m.id for m in rows]),
+    })  # fmt: skip
+
+
+def _merchant(session: Session, merchant_id: int) -> Merchant:
+    merchant = session.get(Merchant, merchant_id)
+    if merchant is None or merchant.phone.startswith("removed-"):
+        raise HTTPException(status_code=404, detail="Not found")
+    return merchant
+
+
+@router.get("/merchants/{merchant_id}", response_class=HTMLResponse)
+def merchant_page(request: Request, merchant_id: int, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    merchant = _merchant(session, merchant_id)
+    now = utcnow()
+    detail = data.merchant_detail(session, merchant, now)
+    from app import plans
+
+    return _render(request, "merchant.html", {
+        "signed": signed, "nav": "merchants", "d": detail, "m": merchant,
+        "plan": plans.get_plan(merchant.plan) if merchant.plan else None,
+        "plan_live": plans.plan_active(merchant, now),
+        "by_hand": shops.paid_by_hand(session, merchant), "csrf": signed.session.csrf_token,
+        "base": get_settings().public_base_url.rstrip("/"),
+    })  # fmt: skip
+
+
+@router.get("/merchants/{merchant_id}/photos/{index}")
+def merchant_photo(request: Request, merchant_id: int, index: int, session: Session = Depends(get_session)):
+    _page(session, request)
+    photos = _merchant(session, merchant_id).sample_photos or []
+    return _photo(photos[index] if 0 <= index < len(photos) else None)
+
+
+@router.post("/merchants/{merchant_id}/approve")
+def merchant_approve(
+    request: Request, merchant_id: int, csrf: str = Form(""), session: Session = Depends(get_session)
+):
+    signed = _owner_guard(session, request, csrf, "approve a shop")
+    now = utcnow()
+    discard_outbox(session)
+    try:
+        merchant = _merchant(session, merchant_id)
+        start = shops.approve(session, merchant, signed.admin.email, now)
+    except shops.ReviewError as exc:
+        session.rollback()
+        return _back(f"/admin/merchants/{merchant_id}", str(exc))
+    activity.record(session, request, "shop_approved", signed.admin.email, now,
+                    shop=merchant.shop_name, merchant_id=merchant.id, plan=start.plan.name)  # fmt: skip
+    _commit_and_send(session, now)
+    return _back(f"/admin/merchants/{merchant_id}", f"Approved: {start.plan.name} started.")
+
+
+@router.post("/merchants/{merchant_id}/reject")
+def merchant_reject(
+    request: Request,
+    merchant_id: int,
+    reason: str = Form(""),
+    returned_by_hand: str = Form(""),
+    csrf: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    signed = _owner_guard(session, request, csrf, "turn down a shop and refund it")
+    now = utcnow()
+    merchant = _merchant(session, merchant_id)
+    if shops.paid_by_hand(session, merchant) and returned_by_hand != "yes":
+        return _back(
+            f"/admin/merchants/{merchant_id}", "They paid by hand: send the money back first, then tick the box."
+        )
+    discard_outbox(session)
+    try:
+        refund = shops.reject(session, merchant, signed.admin.email, reason, now)
+    except shops.ReviewError as exc:
+        session.rollback()
+        return _back(f"/admin/merchants/{merchant_id}", str(exc))
+    activity.record(session, request, "shop_turned_down", signed.admin.email, now,
+                    shop=merchant.shop_name, merchant_id=merchant.id, reason=merchant.review_note)  # fmt: skip
+    _commit_and_send(session, now)
+    how = "recorded as sent back by hand" if refund.method == "manual" else "sent to pawaPay"
+    return _back(f"/admin/merchants/{merchant_id}", f"Turned down. Refund {how}.")
+
+
+# --- Riders and the map ------------------------------------------------------------------------
+
+
+@router.get("/riders", response_class=HTMLResponse)
+def rider_list(request: Request, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    rows = data.riders(session)
+    ids = [r.id for r in rows]
+    return _render(request, "riders.html", {
+        "signed": signed, "nav": "riders", "rows": rows,
+        "delivered": data.delivered_counts(session, ids), "last": data.last_check_ins(session, ids),
+    })  # fmt: skip
+
+
+@router.get("/riders/{rider_id}", response_class=HTMLResponse)
+def rider_page(request: Request, rider_id: int, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    rider = session.get(Rider, rider_id)
+    if rider is None or rider.phone.startswith("removed-"):
+        raise HTTPException(status_code=404, detail="Not found")
+    d = data.rider_detail(session, rider)
+    points = [
+        {"lat": c.lat, "lng": c.lng, "at": _when(c.done_at), "accuracy": c.accuracy_m}
+        for c in d.check_ins if c.lat is not None
+    ]  # fmt: skip
+    return _render(request, "rider.html", {
+        "signed": signed, "nav": "riders", "d": d, "r": rider, "points": points,
+        "exact_days": get_settings().checkin_exact_days,
+    })  # fmt: skip
+
+
+@router.get("/map", response_class=HTMLResponse)
+def live_map(request: Request, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    return _render(request, "map.html", {"signed": signed, "nav": "map"})
+
+
+@router.get("/map.json")
+def live_map_data(request: Request, session: Session = Depends(get_session)):
+    _page(session, request)
+    return JSONResponse(
+        {"riders": data.live_riders(session, utcnow()), "shops": data.shop_pins(session)}, headers=HEADERS
+    )
+
+
+# --- Rider applications ------------------------------------------------------------------------
+
+
+def _application(session: Session, app_id: int) -> RiderApplication:
+    app = session.get(RiderApplication, app_id)
+    if app is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return app
+
+
+@router.get("/applications/{app_id}", response_class=HTMLResponse)
+def application_page(request: Request, app_id: int, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    app = _application(session, app_id)
+    photos = [(kind, label) for kind, label in rider_apps.PHOTO_KINDS.items() if (app.photos or {}).get(kind)]
+    return _render(request, "application.html", {
+        "signed": signed, "nav": "approvals", "a": app, "photos": photos, "csrf": signed.session.csrf_token,
+    })  # fmt: skip
+
+
+@router.get("/applications/{app_id}/photos/{kind}")
+def application_photo(request: Request, app_id: int, kind: str, session: Session = Depends(get_session)):
+    _page(session, request)
+    app = _application(session, app_id)
+    return _photo((app.photos or {}).get(kind) if kind in rider_apps.PHOTO_KINDS else None)
+
+
+@router.post("/applications/{app_id}/{action}")
+def application_decide(
+    request: Request,
+    app_id: int,
+    action: str,
+    reason: str = Form(""),
+    csrf: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    if action not in ("approve", "reject"):
+        raise HTTPException(status_code=404, detail="Not found")
+    signed = _owner_guard(session, request, csrf, "approve a rider" if action == "approve" else "turn down a rider")
+    now = utcnow()
+    app = _application(session, app_id)
+    discard_outbox(session)
+    try:
+        if action == "approve":
+            rider = rider_apps.approve(session, app, signed.admin.email, now)
+        else:
+            reason = " ".join(reason.split())
+            if not reason:
+                return _back(f"/admin/applications/{app_id}", "Give a reason: the applicant is told it.")
+            rider_apps.reject(session, app, signed.admin.email, reason, now)
+            rider = None
+    except rider_apps.ApplicationError as exc:
+        session.rollback()
+        return _back(f"/admin/applications/{app_id}", str(exc))
+    activity.record(session, request, "rider_approved" if rider is not None else "rider_turned_down",
+                    signed.admin.email, now, applicant=app.name, application_id=app.id,
+                    reason=None if rider is not None else reason)  # fmt: skip
+    rider_apps.tell_applicant(session, app, rider)
+    _commit_and_send(session, now)
+    if rider is not None:
+        return _back(
+            f"/admin/riders/{rider.id}", f"{rider.name} approved. Put them on the roster from WhatsApp: /roster"
+        )
+    return _back(f"/admin/applications/{app_id}", "Turned down; they were told why.")
+
+
+# --- Money, receipts, conversations ------------------------------------------------------------
+
+
+@router.get("/payments", response_class=HTMLResponse)
+def payments_page(request: Request, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    now = utcnow()
+    return _render(request, "payments.html", {
+        "signed": signed, "nav": "payments", "periods": data.money_periods(session, now),
+        "requests": data.recent_requests(session), "deposits": data.recent_deposits(session),
+        "refunds": data.recent_refunds(session),
+    })  # fmt: skip
+
+
+@router.get("/receipts", response_class=HTMLResponse)
+def receipts_list(request: Request, before: int | None = Query(default=None), session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    rows = data.receipts_page(session, before)
+    return _render(request, "receipts.html", {
+        "signed": signed, "nav": "receipts", "rows": rows,
+        "next": rows[-1].id if len(rows) == 100 else None,
+    })  # fmt: skip
+
+
+def _kapso_embed(session: Session) -> str | None:
+    row = session.get(AppSetting, KAPSO_EMBED_KEY)
+    return row.value if row else None
+
+
+@router.get("/conversations", response_class=HTMLResponse)
+def conversations(request: Request, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    s = get_settings()
+    return _render(request, "conversations.html", {
+        "signed": signed, "nav": "conversations", "rows": data.conversations(session),
+        "label": data.step_label, "embed": _kapso_embed(session), "csrf": signed.session.csrf_token,
+        "can_connect": s.whatsapp_provider == "kapso" and bool(s.kapso_api_key and s.whatsapp_phone_number_id),
+    })  # fmt: skip
+
+
+def create_kapso_embed() -> str:
+    """Ask Kapso for an inbox scoped to our WhatsApp number that may be shown on our site.
+    TODO(kapso-docs): the response shape; both {"data": {...}} and a bare object are accepted."""
+    s = get_settings()
+    origin = "{0.scheme}://{0.netloc}".format(urlparse(s.public_base_url))
+    response = httpx.post(
+        f"{KAPSO_PLATFORM}/inbox_embeds",
+        headers={"X-API-Key": s.kapso_api_key},
+        json={"inbox_embed": {
+            "name": f"{s.company_name} dashboard", "scope_type": "phone_number",
+            "scope_id": s.whatsapp_phone_number_id, "allowed_origins": [origin], "language": "en",
+        }},  # fmt: skip
+        timeout=15,
+    )
+    response.raise_for_status()
+    body = response.json()
+    url = (body.get("data") or body).get("embed_url")
+    if not url:
+        raise ValueError("Kapso did not return an embed_url")
+    return url
+
+
+@router.post("/conversations/kapso")
+def connect_kapso(
+    request: Request, csrf: str = Form(""), embed_url: str = Form(""), session: Session = Depends(get_session)
+):
+    signed = _owner_guard(session, request, csrf, "connect the Kapso inbox")
+    url = embed_url.strip()
+    if url:
+        if not url.startswith("https://"):
+            return _back("/admin/conversations", "The inbox address must start with https://")
+    else:
+        try:
+            url = create_kapso_embed()
+        except (httpx.HTTPError, ValueError) as exc:
+            log.exception("Kapso inbox embed")
+            return _back("/admin/conversations", f"Kapso refused: {exc}"[:200])
+    row = session.get(AppSetting, KAPSO_EMBED_KEY) or AppSetting(key=KAPSO_EMBED_KEY, value=url)
+    row.value, row.updated_at = url, utcnow()
+    session.add(row)
+    activity.record(session, request, "kapso_connected", signed.admin.email, utcnow())
+    session.commit()
+    return _back("/admin/conversations", "Kapso inbox connected.")
+
+
+@router.post("/conversations/kapso/remove")
+def disconnect_kapso(request: Request, csrf: str = Form(""), session: Session = Depends(get_session)):
+    signed = _owner_guard(session, request, csrf, "remove the Kapso inbox")
+    row = session.get(AppSetting, KAPSO_EMBED_KEY)
+    if row is not None:
+        session.delete(row)
+        activity.record(session, request, "kapso_removed", signed.admin.email, utcnow())
+    session.commit()
+    return _back("/admin/conversations", "Kapso inbox removed from the dashboard.")
+
+
+
+# --- Activity ----------------------------------------------------------------------------------
+
+
+@router.get("/activity", response_class=HTMLResponse)
+def activity_page(request: Request, group: str = "", email: str = "", session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    group = group if group in {g for g, _ in activity.GROUPS} else ""
+    return _render(request, "activity.html", {
+        "signed": signed, "nav": "activity", "rows": activity.timeline(session, group, email),
+        "group": group, "groups": activity.GROUPS, "email": email.strip().lower(),
+        "admins": activity.admins_seen(session), "keep_days": activity.ADMIN_EVENT_DAYS,
+    })  # fmt: skip

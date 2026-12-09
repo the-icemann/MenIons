@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Approvals{% endblock %}
+{% block content %}
+<h1>Approvals</h1>
+
+<h2>Shops that paid and wait for review ({{ shops | length }})</h2>
+<div class="panel scroll">
+  {% if shops %}
+  <table>
+    <thead><tr><th>Shop</th><th>Sells</th><th>Owner</th><th>Plan paid</th><th>Photos</th><th>Paid</th><th></th></tr></thead>
+    <tbody>
+    {% for m in shops %}{% set r = held_requests[m.id] %}
+      <tr>
+        <td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a><div class="small muted">{{ m.phone | phone }}</div></td>
+        <td>{{ m.sells or "-" }}</td>
+        <td>{{ m.owner_name }}</td>
+        <td>{{ r.plan.replace('_', ' ').title() if r else "-" }}<div class="small muted">{{ r.amount_ugx | ugx if r }}</div></td>
+        <td class="num">{{ m.sample_photos | length }}</td>
+        <td class="small">{{ r.approved_at | when if r }}</td>
+        <td><a class="btn primary small" href="/admin/merchants/{{ m.id }}">Review</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No shops waiting.</p>{% endif %}
+</div>
+
+<h2>Rider applications ({{ applications | length }})</h2>
+<div class="panel scroll">
+  {% if applications %}
+  <table>
+    <thead><tr><th>Name</th><th>Phone</th><th>Plate</th><th>Lives in</th><th>Guarantor</th><th>Applied</th><th></th></tr></thead>
+    <tbody>
+    {% for a in applications %}
+      <tr>
+        <td><a href="/admin/applications/{{ a.id }}">{{ a.name }}</a></td>
+        <td>{{ a.phone | phone }}</td>
+        <td>{{ a.plate or "company bike" }}</td>
+        <td>{{ a.home_area or "-" }}</td>
+        <td>{{ a.guarantor_name or "-" }}</td>
+        <td class="small">{{ a.submitted_at | when }}</td>
+        <td><a class="btn primary small" href="/admin/applications/{{ a.id }}">Review</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No applications waiting.</p>{% endif %}
+</div>
+
+{% if decided %}
+<h2>Recently decided applications</h2>
+<div class="panel scroll">
+  <table>
+    <thead><tr><th>Name</th><th>Decision</th><th>By</th><th>When</th><th>Reason</th></tr></thead>
+    <tbody>
+    {% for a in decided %}
+      <tr>
+        <td><a href="/admin/applications/{{ a.id }}">{{ a.name }}</a></td>
+        <td><span class="pill {{ 'ok' if a.status == 'APPROVED' else 'bad' }}">{{ a.status.lower() }}</span></td>
+        <td class="small">{{ a.decided_by or "-" }}</td>
+        <td class="small">{{ a.decided_at | when }}</td>
+        <td class="small muted">{{ a.reason or "" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

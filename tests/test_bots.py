@@ -72,6 +72,15 @@ def photo(session, sender):
     return talk(session, MediaReceived(kind="image", media_id=f"media{next(_ids)}", **_base(sender)))
 
 
+def review(session, merchant) -> list[Outgoing]:
+    """An admin approves a new shop (on the dashboard)."""
+    from app import merchants
+
+    take_outbox(session)
+    merchants.approve(session, merchant, "boss@menions.test", _at())
+    return take_outbox(session)
+
+
 def talk(session, event) -> list[Outgoing]:
     """One inbound message, handled as the webhook does: dispatch, commit, then send any
     payment requests to pawaPay; returns the queued replies."""
@@ -118,10 +127,17 @@ def test_from_first_hello_to_delivered(session):
     assert to(out, shop)[0].kind == "location_request"
     pin(session, shop)
     out = say(session, shop, "Opposite Shell Kisementi, 1st floor")
-    assert "Kisementi Threads" in body(out) and ("onb:confirm", "Confirm") in buttons(out, shop)
+    assert "photos of what you sell" in body(out, shop)
+    assert "at least one" in body(tap(session, shop, "onb:samples_done"), shop)  # Done needs a photo
+    out = photo(session, shop)
+    assert ("onb:samples_done", "Done") in buttons(out, shop) and "1 of 3" in body(out, shop)
+    out = tap(session, shop, "onb:samples_done")
+    assert "Kisementi Threads" in body(out) and "Product photos: 1" in body(out)
+    assert ("onb:confirm", "Confirm") in buttons(out, shop)
     out = tap(session, shop, "onb:confirm")
     merchant = session.execute(select(Merchant).where(Merchant.phone == shop)).scalar_one()
     assert merchant.status == MerchantStatus.PENDING and merchant.pickup_lat == 0.3136
+    assert len(merchant.sample_photos) == 1
     assert merchant.privacy_accepted_at is not None  # agreed when tapping "Agree & register"
     assert "plan:weekly_gold" in rows(out, shop) and "Weekly Gold" in body(out, shop)
     assert "New shop registered" in body(out, ADMIN)
@@ -136,9 +152,14 @@ def test_from_first_hello_to_delivered(session):
     assert "checking" in body(say(session, shop, "hi"), shop)
 
     out = say(session, ADMIN, f"/approve {request.momo_reference} FDN-1001 VC-77")
+    assert merchant.status == MerchantStatus.PENDING and merchant.held_request_id == request.id
+    assert "https://menions.test/r/RCT-" in body(out, shop) and "We're now checking" in body(out, shop)
+    assert f"https://menions.test/admin/merchants/{merchant.id}" in body(out, ADMIN)
+    assert "we're checking" in body(say(session, shop, "hi"), shop)  # no plan list while held
+
+    out = review(session, merchant)
     assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 20
-    assert "Weekly Gold" in body(out, shop) and "https://menions.test/r/RCT-" in body(out, shop)
-    assert "Approved" in body(out, ADMIN)
+    assert "approved" in body(out, shop) and "Weekly Gold" in body(out, shop) and "m:book" in rows(out, shop)
 
     # A rider joins and goes on shift
     say(session, ADMIN, f"/rider add {rider_phone} DL1234567 CM90001234ABCD UFA123B Musa K")
@@ -286,7 +307,8 @@ def test_customers_get_an_arrival_estimate(session):
 
 
 def test_approval_opens_the_menu(session):
-    merchant = make_merchant(session, plan=None, status=MerchantStatus.PENDING)
+    """A shop that has been reviewed before (its plan lapsed) starts at once."""
+    merchant = make_merchant(session, plan=None, status=MerchantStatus.ACTIVE)
     say(session, merchant.phone, "hi")
     request = plans.create_plan_request(session, merchant, "weekly_gold", at=T0)
     out = say(session, ADMIN, f"/approve {request.momo_reference} FDN-1 VC-1")

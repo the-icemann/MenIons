@@ -112,6 +112,24 @@ def reject(session: Session, app: RiderApplication, admin: str, reason: str, at:
     shifts.log(session, "rider_rejected", at, actor="admin", actor_id=admin, application_id=app.id)
 
 
+def tell_applicant(session: Session, app: RiderApplication, rider: Rider | None) -> None:
+    """Tell the applicant the decision (rider: approved; None: turned down, with the reason)."""
+    from app.bots.common import box
+
+    if rider is not None:
+        box(session).buttons(
+            app.phone,
+            f"🎉 You're approved as a Men-Ions rider, {rider.name}! The office will tell you your bike and shifts. "
+            "Tap *Go on shift* when you start work.",
+            [("r:on", "Go on shift")],
+            optional=True,
+        )
+    else:
+        box(session).text(
+            app.phone, f"Sorry, we can't take your rider application right now: {app.reason}", optional=True
+        )
+
+
 # --- The review page --------------------------------------------------------------------------
 
 router = APIRouter()

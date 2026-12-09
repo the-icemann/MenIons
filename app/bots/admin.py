@@ -176,6 +176,15 @@ def cmd_approve(session, admin, args, event):
     follows = "" if approval.receipt else "\n\nYour receipt with URA's EFRIS number follows shortly."
     if approval.receipt:
         effects.send_receipts(session, [approval.receipt], plan.name)
+    if approval.held:
+        billing.tell_held_merchant(session, merchant, "🎉 Payment received!")
+        efris = "" if approval.receipt else f"\nEFRIS still owed (within 24 hours): /fdn {request.momo_reference} <FDN> <code>"
+        if not approval.receipt:
+            billing.ask_admins_for_fdn(session, approval.fiscal)
+        return (
+            f"✅ Payment {request.momo_reference} recorded. {merchant.shop_name} is a new shop: its {plan.name} plan "
+            f"starts when you approve the shop: {billing.review_link(merchant)}{efris}"
+        )
     # Straight into the menu, so the merchant can book right away.
     conversation = session.get(Conversation, merchant.phone) or Conversation(phone=merchant.phone, role="merchant")
     session.add(conversation)
@@ -400,19 +409,12 @@ def _decide(session, admin, action, phone, args, event):
             riders.reject(session, application, admin, reason, event.received_at)
     except riders.ApplicationError as exc:
         raise CommandError(str(exc)) from None
+    riders.tell_applicant(session, application, rider if action == "approve" else None)
     if action == "approve":
-        box(session).buttons(
-            phone,
-            f"🎉 You're approved as a Men-Ions rider, {rider.name}! The office will tell you your bike and shifts. "
-            "Tap *Go on shift* when you start work.",
-            [("r:on", "Go on shift")],
-            optional=True,
-        )
         return (
             f"✅ {rider.name} approved as a rider; documents recorded as checked by you.\n"
             f"Put them on the roster: /roster {local_phone(phone).replace(' ', '')} EV-01 A"
         )
-    box(session).text(phone, f"Sorry, we can't take your rider application right now: {application.reason}", optional=True)
     return f"Application from {application.name} turned down; they were told why."
 
 

@@ -8,7 +8,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import billing, orders, payments, plans
+from app import billing, merchants, orders, payments, plans
 from app.bots import apply, effects
 from app.bots.common import (
     STATUS_LABELS,
@@ -27,7 +27,8 @@ from app.bots.common import (
     when,
 )
 from app.config import get_settings
-from app.events import ContactShared, InboundEvent, LocationShared
+from app.events import ContactShared, InboundEvent, LocationShared, MediaReceived
+from app.messaging import save_media
 from app.models import (
     EXPECTED_DAILY_DROPS,
     Conversation,
@@ -42,7 +43,7 @@ from app.models import (
 from app.orders import InvalidTransition, TransitionConditionFailed
 from app.payments.base import GatewayError
 from app.phones import InvalidPhone, normalize_phone
-from app.privacy import privacy_link
+from app.privacy import discard_context_files, privacy_link
 
 S = OrderStatus
 CANCELLABLE = (S.BOOKED, S.READY, S.ASSIGNED)
@@ -71,6 +72,14 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         contact = get_settings().company_phone
         out.text(phone, "Your Men-Ions account is suspended." + (f" Please call us on {contact}." if contact else ""))
         return
+    if existing is not None and existing.status == MerchantStatus.REJECTED:
+        contact = get_settings().company_phone
+        out.text(
+            phone,
+            f"Sorry, we couldn't approve {existing.shop_name}: {existing.review_note or 'it did not pass our checks'}."
+            + (f" Questions? Call us on {contact}." if contact else ""),
+        )
+        return
 
     choice, text = choice_of(event), text_of(event)
     step = step_of(conversation, "onb:")
@@ -79,16 +88,20 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         apply.handle(session, event, conversation)
         return
     if choice == "onb:no":
+        discard_context_files(conversation)
         clear(conversation)
         out.text(phone, "No problem. Send *hi* any time you'd like to register your shop.")
         return
     if choice in ("onb:start", "onb:restart"):
         agreed = ctx(conversation).get("privacy_at") or event.received_at.isoformat()
+        discard_context_files(conversation)
         clear(conversation)
         go(conversation, "onb:shop", privacy_at=agreed)
         out.text(phone, "Great! Let's set up your shop. It takes about a minute.\n\nWhat is your *shop's name*?")
         return
     if not step or (is_reset(event) and step != "onb:shop"):
+        discard_context_files(conversation)
+        clear(conversation)
         go(conversation, "onb:welcome")
         out.buttons(
             phone,
@@ -150,15 +163,30 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         if not 3 <= len(text) <= 200:
             out.text(phone, "Please type a short description of where your shop is.")
             return
-        go(conversation, "onb:confirm", landmark=text)
-        c = ctx(conversation)
-        out.buttons(
-            phone,
-            "Please check:\n"
-            f"Shop: {c['shop_name']}\nOwner: {c['owner_name']}\nSells: {c['sells']}\n"
-            f"Deliveries a day: {c['expected_daily_drops']}\nPickup: {c['landmark']}\nPhone: {local_phone(phone)}",
-            [("onb:confirm", "Confirm"), ("onb:restart", "Start again")],
-        )
+        go(conversation, "onb:samples", landmark=text, photos=[])
+        out.text(phone, SAMPLES_PROMPT)
+    elif step == "onb:samples":
+        photos = list(ctx(conversation).get("photos") or [])
+        if isinstance(event, MediaReceived) and event.kind == "image":
+            digits = phone.lstrip("+")
+            path = save_media(event.media_id, f"shop-{digits}-sample-{event.provider_message_id or len(photos)}"[:120])
+            photos.append(path)
+            go(conversation, "onb:samples", photos=photos)
+            if len(photos) < merchants.MAX_SAMPLE_PHOTOS:
+                out.buttons(
+                    phone,
+                    f"📷 Got it ({len(photos)} of {merchants.MAX_SAMPLE_PHOTOS}). Send another, or tap *Done*.",
+                    [("onb:samples_done", "Done")],
+                )
+                return
+        elif choice != "onb:samples_done" or not photos:
+            if photos:
+                out.buttons(phone, "Send another product photo, or tap *Done*.", [("onb:samples_done", "Done")])
+            else:
+                out.text(phone, "Please send at least one *photo* of what you sell (📎 → Camera or Gallery).")
+            return
+        go(conversation, "onb:confirm")
+        _confirm_details(out, phone, ctx(conversation))
     elif step == "onb:confirm":
         if choice != "onb:confirm":
             out.buttons(phone, "Tap *Confirm* to register, or *Start again*.",
@@ -172,18 +200,40 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         merchant.expected_daily_drops = c["expected_daily_drops"]
         merchant.pickup_lat, merchant.pickup_lng = c["lat"], c["lng"]
         merchant.pickup_text = c["landmark"]
+        merchant.sample_photos = [p for p in c.get("photos") or [] if isinstance(p, str)]
         merchant.status = MerchantStatus.PENDING
         merchant.privacy_accepted_at = (
             datetime.fromisoformat(c["privacy_at"]) if c.get("privacy_at") else event.received_at
         )
         session.add(merchant)
         session.flush()
-        clear(conversation)
-        out.text(phone, f"✅ {merchant.shop_name} is registered. Last step: choose a delivery plan.")
+        clear(conversation)  # the photos now belong to the shop
+        out.text(
+            phone,
+            f"✅ {merchant.shop_name} is registered. Last step: choose a delivery plan. "
+            "Once you've paid we check your shop, and your plan starts when it's approved.",
+        )
         show_plans(session, conversation, merchant)
         effects.notify_admins(
             session, f"🆕 New shop registered: {merchant.shop_name} ({merchant.sells}), {local_phone(phone)}."
         )
+
+
+SAMPLES_PROMPT = (
+    f"📷 Now send up to {merchants.MAX_SAMPLE_PHOTOS} *photos of what you sell*: a few of your products, as they are in the shop. "
+    "We check them before your shop goes live, so customers get what you promise. (📎 → Camera or Gallery)"
+)
+
+
+def _confirm_details(out, phone: str, c: dict) -> None:
+    out.buttons(
+        phone,
+        "Please check:\n"
+        f"Shop: {c['shop_name']}\nOwner: {c['owner_name']}\nSells: {c['sells']}\n"
+        f"Deliveries a day: {c['expected_daily_drops']}\nPickup: {c['landmark']}\n"
+        f"Product photos: {len(c.get('photos') or [])}\nPhone: {local_phone(phone)}",
+        [("onb:confirm", "Confirm"), ("onb:restart", "Start again")],
+    )
 
 
 # --- Plans -----------------------------------------------------------------------------
@@ -463,6 +513,14 @@ def handle_plan_step(session: Session, event: InboundEvent, conversation: Conver
 
 def handle_merchant_pending(session: Session, event: InboundEvent, conversation: Conversation) -> None:
     merchant = _merchant(session, conversation.phone)
+    if merchant.held_request_id is not None:
+        clear(conversation)
+        box(session).text(
+            conversation.phone,
+            f"🔎 Thanks! Your payment is in and we're checking {merchant.shop_name}. Your plan starts the moment "
+            "your shop is approved. We'll message you here.",
+        )
+        return
     if handle_plan_step(session, event, conversation, merchant):
         return
     live = billing.merchant_live_deposit(session, merchant.id) if payments.automatic() else None

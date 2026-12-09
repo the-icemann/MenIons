@@ -1,0 +1,21 @@
+{% extends "auth_base.html" %}
+{% block content %}
+<h1>{{ company }} dashboard</h1>
+<p>Sign in with your Google account, then enter the code from your authenticator app.</p>
+{% if error == "denied" %}<div class="error">That Google account isn't allowed in. Ask an admin to add it to ADMIN_EMAILS.</div>
+{% elif error == "codes" %}<div class="error">Too many wrong codes. Sign in again.</div>
+{% elif error == "state" %}<div class="error">The sign-in took too long or was interrupted. Try again.</div>
+{% elif error == "google" %}<div class="error">Google sign-in didn't work. Try again.</div>{% endif %}
+{% if nobody %}<div class="error">No admins are set up yet: add Google addresses to ADMIN_EMAILS.</div>{% endif %}
+{% if google %}
+  <a class="btn" href="/admin/auth/google">Sign in with Google</a>
+{% elif dev %}
+  <form method="post" action="/admin/auth/dev">
+    <p class="small">Development only (Google isn't set up): type an address from ADMIN_EMAILS.</p>
+    <input type="email" name="email" placeholder="you@example.com" required autocomplete="email">
+    <button class="btn" type="submit">Continue</button>
+  </form>
+{% else %}
+  <div class="error">Google sign-in isn't set up: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are missing.</div>
+{% endif %}
+{% endblock %}

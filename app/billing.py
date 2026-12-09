@@ -37,6 +37,7 @@ from app.models import (
     FiscalKind,
     FiscalStatus,
     Merchant,
+    MerchantStatus,
     PlanRequest,
     PlanRequestStatus,
     Receipt,
@@ -592,22 +593,37 @@ def settle_deposit(session: Session, deposit: Deposit, tx: Transaction, at: date
 
     approval = plans.approve_plan_request(session, request, f"{AUTO_PREFIX}{deposit.deposit_id}", at)
     plan = plans.get_plan(request.plan)
-    started = plans.start_message(approval.start) if approval else ""
-    _welcome_paid_merchant(
-        session, merchant, at,
-        f"🎉 Payment received from {network} {local_phone(deposit.payer_phone)}. {started}"
-        "\n\nYour receipt with URA's EFRIS number follows shortly.",
-    )  # fmt: skip
-    new = "🆕 New shop now ACTIVE. " if approval and approval.was_pending else ""
+    paid = f"🎉 Payment received from {network} {local_phone(deposit.payer_phone)}."
+    if approval and approval.held:
+        tell_held_merchant(session, merchant, paid)
+    else:
+        started = plans.start_message(approval.start) if approval else ""
+        _welcome_paid_merchant(
+            session, merchant, at, f"{paid} {started}\n\nYour receipt with URA's EFRIS number follows shortly."
+        )
     notify_admins(
         session,
-        f"💰 {new}{merchant.shop_name} paid {ugx(request.amount_ugx)} for {plan.name} by {network} "
+        f"💰 {merchant.shop_name} paid {ugx(request.amount_ugx)} for {plan.name} by {network} "
         f"({request.momo_reference}). {local_phone(merchant.phone)}"
-        + (f"\nAnything wrong? /suspend {local_phone(merchant.phone).replace(' ', '')}" if new else ""),
+        + (f"\n🆕 New shop: review it before the plan starts: {review_link(merchant)}" if approval and approval.held else ""),
     )
     if approval:
         ask_admins_for_fdn(session, approval.fiscal)
     return "approved"
+
+
+def review_link(merchant: Merchant) -> str:
+    return f"{get_settings().public_base_url.rstrip('/')}/admin/merchants/{merchant.id}"
+
+
+def tell_held_merchant(session: Session, merchant: Merchant, paid: str) -> None:
+    """A new shop paid: its plan starts once we've reviewed the shop."""
+    box(session).text(
+        merchant.phone,
+        f"{paid}\n\n🔎 We're now checking {merchant.shop_name}'s details and product photos. Your plan starts "
+        "the moment your shop is approved (usually within a few hours), so you won't lose any days. "
+        "We'll message you here.\n\nYour receipt with URA's EFRIS number follows shortly.",
+    )
 
 
 def _welcome_paid_merchant(session: Session, merchant: Merchant, at: datetime, intro: str) -> None:
@@ -784,11 +800,8 @@ def complete_refund(session: Session, refund: Refund, at: datetime | None = None
     if receipt is not None:
         receipts.void_receipt(session, receipt, f"Refunded: {refund.reason}", refund.requested_by, at)
     session.flush()
-    box(session).text(
-        merchant.phone,
-        f"↩️ We've refunded {ugx(refund.amount_ugx)} for {request.momo_reference}. "
-        f"That {plans.get_plan(request.plan).name} plan has ended.",
-    )
+    ended = "" if merchant.status == MerchantStatus.REJECTED else f" That {plans.get_plan(request.plan).name} plan has ended."
+    box(session).text(merchant.phone, f"↩️ We've refunded {ugx(refund.amount_ugx)} for {request.momo_reference}.{ended}")
     notify_admins(session, f"↩️ {request.momo_reference} refunded ({ugx(refund.amount_ugx)}): {refund.reason}")
 
 

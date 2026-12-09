@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Activity{% endblock %}
+{% block content %}
+<h1>Activity</h1>
+<p class="muted" style="margin-top:-16px;margin-bottom:24px">
+  Who signed in to this dashboard (or tried to), what each admin decided here, and who registered on WhatsApp.
+  Sign-ins and actions are kept {{ keep_days }} days.
+</p>
+
+<div class="tabs">
+  {% for key, label in groups %}
+  <a href="/admin/activity{{ '?group=' ~ key if key }}" class="{{ 'on' if group == key and not email }}">{{ label }}</a>
+  {% endfor %}
+  {% for a in admins %}
+  <a href="/admin/activity?email={{ a | urlencode }}" class="{{ 'on' if email == a }}">{{ a }}</a>
+  {% endfor %}
+</div>
+
+<div class="panel scroll">
+  {% if rows %}
+  <table class="stack">
+    <thead><tr><th>When</th><th>What</th><th>Who</th><th>Details</th><th>From</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td class="small" style="white-space:nowrap">{{ r.at | when }}</td>
+        <td><span class="pill {{ r.style }}">{{ r.label }}</span></td>
+        <td>{% if r.link %}<a href="{{ r.link }}">{{ r.who }}</a>{% else %}{{ r.who }}{% endif %}</td>
+        <td class="small muted">
+          {% for k, v in r.detail.items() if not k.endswith('_id') %}
+            {{ k.replace('_', ' ') }}: {{ (v | phone) if k == 'phone' else v }}{% if not loop.last %} · {% endif %}
+          {% endfor %}
+        </td>
+        <td class="small">
+          {% if r.ip %}{{ r.ip }}<div class="muted">{{ r.device }}</div>{% elif r.kind in ('shop_registered', 'rider_applied') %}<span class="muted">WhatsApp</span>{% else %}<span class="muted">-</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">Nothing yet.</p>{% endif %}
+</div>
+{% endblock %}

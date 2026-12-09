@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}Dashboard{% endblock %} · {{ company }}</title>
+<style>
+  :root {
+    --bg: #f4f5f2; --panel: #ffffff; --ink: #16181b; --muted: #6b6f76; --line: #e6e7e2; --line-soft: #f0f1ec;
+    --accent: #1f7a50; --accent-ink: #ffffff; --accent-soft: #e3f2ea;
+    --side: #0f2a1f; --side-ink: #d5e6dc; --side-muted: #86a596; --side-hover: #173a2b; --side-on: #22513b;
+    --warn: #9a5b00; --warn-soft: #fdf1dc; --bad: #a32020; --bad-soft: #fbe5e5; --info-soft: #e7eef9;
+    --radius: 14px; --shadow: 0 1px 2px rgba(16,24,20,.04), 0 4px 14px rgba(16,24,20,.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111312; --panel: #1a1c1b; --ink: #ececea; --muted: #a0a5a2; --line: #2b2f2d; --line-soft: #232624;
+      --accent: #4fbf89; --accent-ink: #0b1a12; --accent-soft: #183326;
+      --side: #0c1a14; --side-ink: #cfe0d6; --side-muted: #7f9a8c; --side-hover: #14291f; --side-on: #1d3d2d;
+      --warn: #f0b252; --warn-soft: #3a2b10; --bad: #f08080; --bad-soft: #3a1a1a; --info-soft: #1c2636;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* Layout: a full-height dark sidebar and a roomy, centred content column */
+  .shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh;
+           background: linear-gradient(to right, var(--side) 248px, var(--bg) 248px); }
+  nav.side { color: var(--side-ink); padding: 26px 16px; position: sticky; top: 0; height: 100vh;
+             display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+  nav.side .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px;
+                    color: #fff; padding: 0 12px 26px; letter-spacing: .01em; }
+  nav.side .brand .logo { width: 32px; height: 32px; border-radius: 9px; background: var(--accent);
+                          display: grid; place-items: center; color: #fff; font-size: 15px; }
+  nav.side .group { color: var(--side-muted); font-size: 11px; font-weight: 600; text-transform: uppercase;
+                    letter-spacing: .08em; padding: 16px 12px 6px; }
+  nav.side a { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
+               color: var(--side-ink); font-size: 14.5px; }
+  nav.side a svg { width: 18px; height: 18px; flex: none; opacity: .8; }
+  nav.side a:hover { text-decoration: none; background: var(--side-hover); }
+  nav.side a.on { background: var(--side-on); color: #fff; font-weight: 600; }
+  nav.side a.on svg { opacity: 1; }
+  nav.side .foot { margin-top: auto; padding: 18px 12px 0; border-top: 1px solid var(--side-hover); }
+  nav.side .me { color: var(--side-muted); font-size: 12.5px; word-break: break-all; margin-bottom: 10px; }
+  nav.side .me .role { color: var(--side-ink); font-weight: 600; margin-top: 2px; }
+  nav.side .foot .btn { background: transparent; color: var(--side-ink); border-color: var(--side-on); width: 100%; }
+  main { padding: 40px 48px 64px; max-width: 1280px; width: 100%; margin: 0 auto; }
+
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: -.01em; margin: 0 0 28px; }
+  h2 { font-size: 17px; font-weight: 650; margin: 44px 0 14px; }
+  p { margin: 0 0 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+           box-shadow: var(--shadow); padding: 24px; }
+  main > .panel + .panel { margin-top: 18px; }
+  .panel + p, .scroll + p { margin-top: 12px; }
+  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  a.panel { transition: border-color .15s, transform .15s; }
+  a.panel:hover { text-decoration: none; border-color: var(--accent); transform: translateY(-1px); }
+  .stat { display: flex; flex-direction: column; gap: 4px; }
+  .stat .label { color: var(--muted); font-size: 13px; font-weight: 500; }
+  .stat .value { font-size: 30px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2;
+                 font-variant-numeric: tabular-nums; }
+  .stat .sub { color: var(--muted); font-size: 12.5px; }
+  .scroll { overflow-x: auto; }
+  .panel.scroll, .panel.table { padding: 8px 8px; }
+  .panel.scroll > p, .panel.table > p { padding: 16px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 14px 16px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  tbody th { border-bottom: 1px solid var(--line-soft); }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em;
+       border-bottom: 1px solid var(--line); }
+  tbody tr:hover td { background: var(--line-soft); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr:last-child td, tr:last-child th { border-bottom: 0; }
+
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+          background: var(--bg); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+  .pill.ok { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+  .pill.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .flash { background: var(--info-soft); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 24px; }
+  .btn { display: inline-block; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+         padding: 9px 16px; border-radius: 10px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .btn.danger { color: var(--bad); border-color: var(--bad); }
+  .btn:hover { text-decoration: none; filter: brightness(.96); }
+  input[type=text], input[type=email], input[inputmode], textarea { font: inherit; padding: 10px 12px; border-radius: 10px;
+         border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; }
+  input:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  dl.facts { display: grid; grid-template-columns: 170px 1fr; gap: 12px 20px; margin: 0; }
+  dl.facts dt { color: var(--muted); }
+  dl.facts dd { margin: 0; }
+  .two { display: grid; gap: 22px; grid-template-columns: 1fr 1fr; }
+  .photos { display: flex; gap: 14px; flex-wrap: wrap; }
+  .photos img { width: 190px; height: 190px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
+  .map { height: 380px; border-radius: var(--radius); border: 1px solid var(--line); }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .tabs a { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+            color: var(--ink); font-size: 13px; }
+  .tabs a:hover { text-decoration: none; border-color: var(--accent); }
+  .tabs a.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 160px; }
+  .bars div { flex: 1; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; opacity: .8; }
+  .bars div:hover { opacity: 1; }
+  .alert-text { margin-bottom: 4px; }
+
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; background: var(--bg); }
+    nav.side { position: sticky; z-index: 5; height: auto; flex-direction: row; align-items: center;
+               overflow-x: auto; gap: 4px; padding: 10px 14px; background: var(--side); }
+    nav.side .brand { padding: 0 10px 0 0; font-size: 16px; white-space: nowrap; }
+    nav.side .brand .logo { width: 28px; height: 28px; }
+    nav.side .group, nav.side .me { display: none; }
+    nav.side a { white-space: nowrap; padding: 8px 12px; }
+    nav.side .foot { margin: 0 0 0 8px; padding: 0; border: 0; }
+    nav.side .foot .btn { width: auto; white-space: nowrap; }
+    main { padding: 24px 16px 48px; }
+    h1 { font-size: 22px; margin-bottom: 20px; }
+    h2 { margin-top: 32px; }
+    .panel { padding: 18px; }
+    .grid { gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .stat .value { font-size: 24px; }
+    th, td { padding: 12px 12px; }
+    table.stack thead { display: none; }
+    table.stack tr { display: block; padding: 12px 8px; border-bottom: 1px solid var(--line-soft); }
+    table.stack tr:last-child { border-bottom: 0; }
+    table.stack td { display: block; padding: 3px 4px; border: 0; }
+    .two { grid-template-columns: 1fr; }
+    dl.facts { grid-template-columns: 1fr; gap: 0; }
+    dl.facts dd { margin-bottom: 10px; }
+  }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+<div class="shell">
+  <nav class="side">
+    <div class="brand"><span class="logo" aria-hidden="true">{{ company[:1] }}</span>{{ company }}</div>
+    <a href="/admin" class="{{ 'on' if nav == 'overview' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/></svg><span>Overview</span></a>
+    <div class="group">Operations</div>
+    <a href="/admin/approvals" class="{{ 'on' if nav == 'approvals' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg><span>Approvals</span></a>
+    <a href="/admin/merchants" class="{{ 'on' if nav == 'merchants' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9M3 9h18M3 9v11h18V9M9 20v-6h6v6"/></svg><span>Merchants</span></a>
+    <a href="/admin/riders" class="{{ 'on' if nav == 'riders' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-7h5l3 7M10 10l-2-4H5"/></svg><span>Riders</span></a>
+    <a href="/admin/map" class="{{ 'on' if nav == 'map' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 1114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Live map</span></a>
+    <div class="group">Money &amp; chats</div>
+    <a href="/admin/payments" class="{{ 'on' if nav == 'payments' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M2.5 10h19M6.5 15h4"/></svg><span>Payments</span></a>
+    <a href="/admin/receipts" class="{{ 'on' if nav == 'receipts' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg><span>Receipts</span></a>
+    <a href="/admin/conversations" class="{{ 'on' if nav == 'conversations' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 01-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1121 12z"/></svg><span>Conversations</span></a>
+    <div class="group">Security</div>
+    <a href="/admin/activity" class="{{ 'on' if nav == 'activity' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M12 8v4l2.5 2"/></svg><span>Activity</span></a>
+    <div class="foot">
+      <div class="me">{{ signed.admin.email }}<div class="role">{{ "Owner" if owner else "Staff · view only" }}</div></div>
+      <form method="post" action="/admin/logout"><button class="btn small" type="submit">Sign out</button></form>
+    </div>
+  </nav>
+  <main>
+    {% if msg %}<div class="flash" role="status">{{ msg }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

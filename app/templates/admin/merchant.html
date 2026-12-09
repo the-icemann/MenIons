@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block title %}{{ m.shop_name }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+{% endblock %}
+{% block content %}
+<p class="small"><a href="/admin/merchants">← Merchants</a></p>
+<h1>{{ m.shop_name }}
+  {% if d.held %}<span class="pill warn">waiting for review</span>
+  {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ m.status.lower() }}</span>{% endif %}
+</h1>
+
+{% if d.held %}
+<div class="panel" style="border-color: var(--warn); margin-bottom: 16px">
+  <h2 style="margin-top:0">Review this shop</h2>
+  <p>Paid {{ d.held.amount_ugx | ugx }} for {{ d.held.plan.replace('_', ' ').title() }} on {{ d.held.approved_at | when }}
+    ({{ "by hand" if by_hand else "through pawaPay" }}). Check the details, the pickup pin and the product photos below.
+    Approving starts the plan now; turning the shop down refunds the payment and tells them why.</p>
+  {% if owner %}
+  <div class="two">
+    <form method="post" action="/admin/merchants/{{ m.id }}/approve">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit">Approve and start the plan</button>
+    </form>
+    <form method="post" action="/admin/merchants/{{ m.id }}/reject">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="small muted" for="reason">Reason (the shop is told it)</label>
+      <input type="text" id="reason" name="reason" required maxlength="300" placeholder="e.g. the photos don't match what you sell">
+      {% if by_hand %}
+      <p class="small"><label><input type="checkbox" name="returned_by_hand" value="yes" required> I've sent the {{ d.held.amount_ugx | ugx }} back by hand</label></p>
+      {% endif %}
+      <button class="btn danger" type="submit" style="margin-top:8px">Turn down and refund</button>
+    </form>
+  </div>
+  {% else %}<p class="small muted" style="margin:0">You have view-only access. Only an owner can approve or turn down a shop.</p>{% endif %}
+</div>
+{% elif m.status == "REJECTED" %}
+<div class="flash">Turned down by {{ m.reviewed_by }} on {{ m.reviewed_at | when }}: {{ m.review_note }}</div>
+{% endif %}
+
+<div class="two">
+  <div class="panel">
+    <dl class="facts">
+      <dt>Owner</dt><dd>{{ m.owner_name }}</dd>
+      <dt>WhatsApp</dt><dd><a href="https://wa.me/{{ m.phone.lstrip('+') }}" rel="noopener" target="_blank">{{ m.phone | phone }}</a></dd>
+      <dt>Sells</dt><dd>{{ m.sells or "-" }}</dd>
+      <dt>Deliveries a day</dt><dd>{{ m.expected_daily_drops or "-" }}</dd>
+      <dt>Pickup</dt><dd>{{ m.pickup_text or "-" }}</dd>
+      <dt>TIN</dt><dd>{{ m.tin or "none" }}</dd>
+      <dt>Registered</dt><dd>{{ m.created_at | when }}</dd>
+      {% if m.reviewed_at %}<dt>Reviewed</dt><dd>{{ m.reviewed_at | when }} by {{ m.reviewed_by }}</dd>{% endif %}
+    </dl>
+  </div>
+  <div>
+    {% if m.pickup_lat is not none %}
+    <div id="pin" class="map" data-lat="{{ m.pickup_lat }}" data-lng="{{ m.pickup_lng }}" data-name="{{ m.shop_name }}"></div>
+    <p class="small"><a href="https://www.google.com/maps?q={{ m.pickup_lat }},{{ m.pickup_lng }}" target="_blank" rel="noopener">Open in Google Maps</a></p>
+    {% else %}<div class="panel muted">No pickup pin.</div>{% endif %}
+  </div>
+</div>
+
+<h2>Product photos</h2>
+{% if m.sample_photos %}
+<div class="photos">
+  {% for p in m.sample_photos %}
+  <a href="/admin/merchants/{{ m.id }}/photos/{{ loop.index0 }}" target="_blank"><img src="/admin/merchants/{{ m.id }}/photos/{{ loop.index0 }}" alt="Product photo {{ loop.index }} sent by {{ m.shop_name }}" loading="lazy"></a>
+  {% endfor %}
+</div>
+{% else %}<p class="muted">None sent{% if m.status == "ACTIVE" and not m.reviewed_at %} (registered before product photos were asked for){% endif %}.</p>{% endif %}
+
+<h2>Plan and drops</h2>
+<div class="grid">
+  <div class="panel stat"><div class="label">Current plan</div><div class="value" style="font-size:18px">{{ plan.name if plan else "None" }}</div>
+    <div class="sub">{% if plan %}{{ "active" if plan_live else "ended" }} · {{ m.plan_starts | when }} → {{ m.plan_ends | when }}{% endif %}</div></div>
+  <div class="panel stat"><div class="label">Drops left</div><div class="value">{{ m.drops_left if m.drops_left is not none else "-" }}</div>
+    <div class="sub">{% if plan %}of {{ plan.drops }}{% endif %}</div></div>
+  <div class="panel stat"><div class="label">Thank-you drops</div><div class="value">{{ m.bonus_drops_left }}</div>
+    <div class="sub">{% if m.bonus_drops_left %}{{ d.bonus_now }} usable now · until {{ m.bonus_drops_until | when }}{% else %}none{% endif %}</div></div>
+  <div class="panel stat"><div class="label">Deliveries</div><div class="value">{{ d.order_counts.get('DELIVERED', 0) }}</div>
+    <div class="sub">{{ d.order_counts.get('FAILED', 0) }} failed · {{ d.order_counts.get('CANCELLED', 0) }} cancelled</div></div>
+</div>
+
+<h2>Plan history and payments</h2>
+<div class="panel scroll">
+  {% if d.requests %}
+  <table>
+    <thead><tr><th>Reference</th><th>Plan</th><th class="num">Amount</th><th>Status</th><th>Paid with</th><th>Paid</th><th>Plan started</th></tr></thead>
+    <tbody>
+    {% for r, how in d.requests %}
+      <tr>
+        <td class="small">{{ r.momo_reference }}</td>
+        <td>{{ r.plan.replace('_', ' ').title() }}</td>
+        <td class="num">{{ r.amount_ugx | ugx }}</td>
+        <td><span class="pill {{ {'APPROVED': 'ok', 'REFUNDED': 'bad', 'REJECTED': '', 'PAYMENT_CLAIMED': 'warn'}.get(r.status, '') }}">{{ r.status.replace('_', ' ').lower() }}</span>
+          {% if m.held_request_id == r.id %}<span class="pill warn">held for review</span>{% endif %}</td>
+        <td class="small">{{ how }}</td>
+        <td class="small">{{ r.approved_at | when }}</td>
+        <td class="small">{{ r.starts_at | when }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No plans yet.</p>{% endif %}
+</div>
+
+{% if d.deposits %}
+<h2>Mobile Money attempts (pawaPay)</h2>
+<div class="panel scroll">
+  <table>
+    <thead><tr><th>When</th><th>From</th><th class="num">Amount</th><th>Status</th><th>Transaction</th></tr></thead>
+    <tbody>
+    {% for x in d.deposits %}
+      <tr><td class="small">{{ x.created_at | when }}</td><td>{{ x.payer_phone | phone }}</td><td class="num">{{ x.amount_ugx | ugx }}</td>
+        <td><span class="pill {{ {'COMPLETED': 'ok', 'FAILED': 'bad'}.get(x.status, 'warn') }}">{{ x.status.lower() }}</span>{% if x.failure_code %} <span class="small muted">{{ x.failure_code }}</span>{% endif %}</td>
+        <td class="small">{{ x.provider_transaction_id or "-" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if d.refunds %}
+<h2>Refunds</h2>
+<div class="panel scroll">
+  <table>
+    <thead><tr><th>When</th><th class="num">Amount</th><th>How</th><th>Status</th><th>Reason</th><th>By</th></tr></thead>
+    <tbody>
+    {% for x in d.refunds %}
+      <tr><td class="small">{{ x.created_at | when }}</td><td class="num">{{ x.amount_ugx | ugx }}</td><td>{{ x.method }}</td>
+        <td><span class="pill {{ {'COMPLETED': 'ok', 'FAILED': 'bad'}.get(x.status, 'warn') }}">{{ x.status.lower() }}</span></td>
+        <td class="small">{{ x.reason }}</td><td class="small">{{ x.requested_by }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<h2>Receipts ({{ d.receipts | length }})</h2>
+<div class="panel scroll">
+  {% if d.receipts %}
+  <table>
+    <thead><tr><th>Number</th><th>Type</th><th class="num">Amount</th><th>EFRIS FDN</th><th>Issued</th><th>Sent</th></tr></thead>
+    <tbody>
+    {% for x in d.receipts %}
+      <tr><td><a href="/r/{{ x.number }}?k={{ x.view_token }}" target="_blank" rel="noopener">{{ x.number }}</a></td>
+        <td>{{ x.type.replace('_', ' ') }}</td><td class="num">{{ x.amount_ugx | ugx if x.amount_ugx is not none else "-" }}</td>
+        <td class="small">{{ x.efris_fdn or "" }}</td><td class="small">{{ x.issued_at | when }}</td><td class="small">{{ x.sent_at | when }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No receipts yet.</p>{% endif %}
+</div>
+
+{% if d.orders %}
+<h2>Latest deliveries</h2>
+<div class="panel scroll">
+  <table>
+    <thead><tr><th>Order</th><th>Status</th><th>Package</th><th>Booked</th></tr></thead>
+    <tbody>
+    {% for o in d.orders %}
+      <tr><td>{{ o.code }}</td><td><span class="pill {{ {'DELIVERED': 'ok', 'FAILED': 'bad', 'CANCELLED': ''}.get(o.status, 'warn') }}">{{ o.status.replace('_', ' ').lower() }}</span></td>
+        <td class="small">{{ o.package }}</td><td class="small">{{ o.created_at | when }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+  (function () {
+    var el = document.getElementById("pin");
+    if (!el || !window.L) return;
+    var at = [parseFloat(el.dataset.lat), parseFloat(el.dataset.lng)];
+    var map = L.map(el).setView(at, 16);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+    var label = document.createElement("span");
+    label.textContent = el.dataset.name;  // the shop chose its name: never treat it as HTML
+    L.marker(at).addTo(map).bindPopup(label);
+  })();
+</script>
+{% endblock %}

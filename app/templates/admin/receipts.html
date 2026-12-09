@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Receipts{% endblock %}
+{% block content %}
+<h1>Receipts</h1>
+<p class="small muted">Every receipt issued, newest first. Receipts can't be changed or deleted; a mistake is corrected by a void receipt.</p>
+<div class="panel scroll">
+  {% if rows %}
+  <table>
+    <thead><tr><th>Number</th><th>Type</th><th>To</th><th class="num">Amount</th><th>EFRIS FDN</th><th>Issued</th><th>Sent</th></tr></thead>
+    <tbody>
+    {% for x in rows %}
+      <tr>
+        <td><a href="/r/{{ x.number }}?k={{ x.view_token }}" target="_blank" rel="noopener">{{ x.number }}</a></td>
+        <td>{% if x.type == "void" %}<span class="pill bad">void</span>{% else %}{{ x.type.replace('_', ' ') }}{% endif %}</td>
+        <td class="small">{{ x.recipient_role }}{% if x.recipient_phone %} · {{ x.recipient_phone | phone }}{% endif %}</td>
+        <td class="num">{{ x.amount_ugx | ugx if x.amount_ugx is not none else "-" }}</td>
+        <td class="small">{{ x.efris_fdn or "" }}</td>
+        <td class="small" style="white-space:nowrap">{{ x.issued_at | when }}</td>
+        <td class="small" style="white-space:nowrap">{{ x.sent_at | when }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No receipts yet.</p>{% endif %}
+</div>
+{% if next %}<p><a class="btn" href="/admin/receipts?before={{ next }}">Older receipts →</a></p>{% endif %}
+{% endblock %}

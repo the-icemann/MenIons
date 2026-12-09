@@ -19,14 +19,17 @@ from sqlalchemy.orm import Session
 
 from app.clock import utcnow
 from app.config import get_settings
+from app.dashboard.activity import ADMIN_EVENT_DAYS
 from app.models import (
     AdminAlert,
+    AdminEvent,
     ApplicationStatus,
     CheckIn,
     Conversation,
     Deposit,
     Media,
     Merchant,
+    MerchantStatus,
     Order,
     OrderStatus,
     Receipt,
@@ -184,10 +187,26 @@ def purge_old_data(session: Session, now: datetime | None = None) -> dict[str, i
     )
     for app in turned_down:
         _purge_application(app, now)
+    shops_turned_down = list(
+        session.execute(
+            select(Merchant).where(
+                Merchant.status == MerchantStatus.REJECTED,
+                Merchant.reviewed_at < cutoff,
+                func.jsonb_array_length(Merchant.sample_photos) > 0,
+            )
+        ).scalars()
+    )
+    for merchant in shops_turned_down:
+        _delete_paths(list(merchant.sample_photos or []))
+        merchant.sample_photos = []
+    admin_events = session.execute(
+        delete(AdminEvent).where(AdminEvent.at < now - timedelta(days=ADMIN_EVENT_DAYS))
+    ).rowcount
     check_ins = _coarsen_check_ins(session, now - timedelta(days=get_settings().checkin_exact_days))
     session.flush()
     result = {"orders": len(orders), "photos": photos, "messages": messages, "alerts": alerts,
-              "conversations": conversations, "applications": len(turned_down), "check_ins": check_ins}  # fmt: skip
+              "conversations": conversations, "applications": len(turned_down), "check_ins": check_ins,
+              "shops_turned_down": len(shops_turned_down), "admin_events": admin_events}  # fmt: skip
     log.info("data clean-up: %s", result)
     return result
 
@@ -215,7 +234,8 @@ def describe(session: Session, phone: str) -> str:
         lines.append(
             f"Shop: {merchant.shop_name}; owner {merchant.owner_name}; sells {merchant.sells or '-'}; "
             f"pickup {merchant.pickup_text or '-'} (pin {'yes' if merchant.pickup_lat else 'no'}); "
-            f"TIN {merchant.tin or 'none'}; status {merchant.status}"
+            f"TIN {merchant.tin or 'none'}; status {merchant.status}; "
+            f"product photos {len(merchant.sample_photos or [])}"
         )
         shop_orders = session.execute(select(func.count(Order.id)).where(Order.merchant_id == merchant.id)).scalar_one()
         lines.append(f"Deliveries booked by the shop: {shop_orders}")
@@ -279,10 +299,12 @@ def forget(session: Session, phone: str, now: datetime | None = None) -> str:
         merchant.pickup_text = None
         merchant.pickup_lat = merchant.pickup_lng = None
         merchant.tin = None
+        _delete_paths(list(merchant.sample_photos or []))
+        merchant.sample_photos = []
         merchant.status = "SUSPENDED"
         merchant.active = False
         merchant.phone = f"removed-m{merchant.id}"
-        done.append(f"shop {merchant.shop_name}: closed, owner and pickup details removed")
+        done.append(f"shop {merchant.shop_name}: closed, owner and pickup details and product photos removed")
     if rider:
         rider.name = REMOVED
         rider.permit_number = rider.national_id = rider.plate = None

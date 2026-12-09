@@ -411,8 +411,8 @@ class Approval:
     request: PlanRequest
     fiscal: FiscalDocument
     receipt: Receipt | None
-    was_pending: bool  # the merchant was new (PENDING) and is now ACTIVE
-    start: PlanStart
+    start: PlanStart | None  # None while held: a new shop's plan starts when it passes review
+    held: bool = False  # a new shop paid; the plan waits for an admin to approve the shop
 
 
 def approve_plan_request(
@@ -424,8 +424,11 @@ def approve_plan_request(
     efris_fdn: str | None = None,
     efris_verification_code: str | None = None,
 ) -> Approval | None:
-    """The money is in. In one transaction: the request becomes APPROVED, the plan starts, a
-    PENDING merchant becomes ACTIVE, and a FiscalDocument records that URA's e-receipt is owed.
+    """The money is in. In one transaction: the request becomes APPROVED, the plan starts and
+    a FiscalDocument records that URA's e-receipt is owed.
+
+    A new shop (PENDING) is reviewed first: its plan is held (merchant.held_request_id) and
+    starts when an admin approves the shop (merchants.approve), or is refunded if turned down.
 
     approved_by is an admin's phone, or "pawapay:<deposit id>" for an automatic payment.
     With the FDN and verification code, the e-receipt is recorded and the plan_purchase
@@ -455,20 +458,24 @@ def approve_plan_request(
             .execution_options(populate_existing=True)
         ).scalar_one()
 
+        if merchant.status == MerchantStatus.PENDING and merchant.held_request_id is not None:
+            raise PlanError("this shop already paid and is waiting for review")
         request.status = PlanRequestStatus.APPROVED
         request.approved_by = str(approved_by)
         request.approved_at = at
-        start = start_or_queue(merchant, request, at)
-        was_pending = merchant.status == MerchantStatus.PENDING
-        if was_pending:
-            merchant.status = MerchantStatus.ACTIVE
+        held = merchant.status == MerchantStatus.PENDING
+        if held:
+            merchant.held_request_id = request.id
+            start = None
+        else:
+            start = start_or_queue(merchant, request, at)
         session.flush()
 
         fiscal = billing.open_invoice(session, request, at)
         receipt = None
         if efris_fdn:
             receipt = billing.record_fdn(session, fiscal, efris_fdn, efris_verification_code, str(approved_by), at)
-        return Approval(request, fiscal, receipt, was_pending, start)
+        return Approval(request, fiscal, receipt, start, held)
 
 
 def reject_plan_request(session: Session, request: PlanRequest, admin_id: str, at: datetime | None = None) -> None:

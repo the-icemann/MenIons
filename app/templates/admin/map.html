@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Live map{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style> #live { height: calc(100vh - 220px); min-height: 380px; } </style>
+{% endblock %}
+{% block content %}
+<h1>Live map</h1>
+<p class="muted small">Riders on shift at their last GPS check-in (blue: free, green: on a job) and active shops' pickup pins (grey).
+  Updates every 30 seconds. <span id="updated"></span></p>
+<div id="live" class="map"></div>
+<h2>On shift now</h2>
+<div class="panel scroll"><table>
+  <thead><tr><th>Rider</th><th>Shift started</th><th>Last check-in</th><th>Job</th></tr></thead>
+  <tbody id="list"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+</table></div>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+  (function () {
+    var map = L.map("live").setView([0.3476, 32.5825], 12);  // Kampala
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+    var layer = L.layerGroup().addTo(map), fitted = false;
+    function time(iso) { return iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"; }
+    function plain(t) { var s = document.createElement("span"); s.textContent = t; return s; }  // names are never HTML
+    function cell(text) { var td = document.createElement("td"); td.textContent = text; return td; }
+    function load() {
+      fetch("/admin/map.json", { credentials: "same-origin" }).then(function (r) {
+        if (r.redirected || !r.ok) { location.href = "/admin/login"; return null; }
+        return r.json();
+      }).then(function (data) {
+        if (!data) return;
+        layer.clearLayers();
+        var bounds = [];
+        data.shops.forEach(function (s) {
+          L.circleMarker([s.lat, s.lng], { radius: 5, color: "#8a8d93", fillOpacity: .5 }).addTo(layer).bindPopup(plain(s.name));
+        });
+        var list = document.getElementById("list");
+        list.replaceChildren();
+        data.riders.forEach(function (r) {
+          var tr = document.createElement("tr"), name = document.createElement("td"), a = document.createElement("a");
+          a.href = "/admin/riders/" + r.id; a.textContent = r.name; name.appendChild(a); tr.appendChild(name);
+          tr.appendChild(cell(time(r.shift_started_at)));
+          tr.appendChild(cell(r.checked_in_at ? time(r.checked_in_at) : "no check-in yet"));
+          tr.appendChild(cell(r.on_job || "free"));
+          list.appendChild(tr);
+          if (r.lat === null) return;
+          L.circleMarker([r.lat, r.lng], { radius: 9, color: r.on_job ? "#1f6f4a" : "#2563eb", fillOpacity: .8 })
+            .addTo(layer).bindTooltip(plain(r.name), { permanent: true, direction: "top", offset: [0, -8] });
+          bounds.push([r.lat, r.lng]);
+        });
+        if (!data.riders.length) {
+          var tr = document.createElement("tr"), td = cell("Nobody is on shift.");
+          td.colSpan = 4; td.className = "muted"; tr.appendChild(td); list.appendChild(tr);
+        }
+        if (!fitted && bounds.length) { map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 }); fitted = true; }
+        document.getElementById("updated").textContent = "Last update " + time(new Date().toISOString()) + ".";
+      });
+    }
+    load();
+    setInterval(load, 30000);
+  })();
+</script>
+{% endblock %}

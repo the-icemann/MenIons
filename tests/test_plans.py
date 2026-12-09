@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from app import plans
+from app import merchants, plans
 from app.clock import KAMPALA
 from app.models import MerchantStatus, PlanRequest, PlanRequestStatus, Receipt
 from tests.conftest import T0, make_merchant
@@ -103,10 +103,17 @@ def test_approve_activates_plan_and_merchant_once(session):
     approval = plans.approve_plan_request(
         session, request, "admin-1", approved_at, efris_fdn="FDN123", efris_verification_code="VC456"
     )
-    assert approval.was_pending
+    assert approval.held and approval.start is None
     assert request.status == PlanRequestStatus.APPROVED and request.approved_by == "admin-1"
-    assert merchant.status == MerchantStatus.ACTIVE
-    assert (merchant.plan, merchant.drops_left, merchant.plan_starts) == ("weekly_gold", 20, approved_at)
+    # A new shop: the plan waits for the review, then starts when the shop is approved.
+    assert merchant.status == MerchantStatus.PENDING and merchant.held_request_id == request.id
+    assert merchant.plan is None
+    reviewed_at = approved_at + timedelta(hours=2)
+    merchants.approve(session, merchant, "boss", reviewed_at)
+    assert merchant.status == MerchantStatus.ACTIVE and merchant.held_request_id is None
+    assert (merchant.plan, merchant.drops_left, merchant.plan_starts) == ("weekly_gold", 20, reviewed_at)
+    assert request.starts_at == reviewed_at and (merchant.reviewed_by, merchant.reviewed_at) == ("boss", reviewed_at)
+    approved_at = reviewed_at
     receipt = approval.receipt
     assert receipt.type == "plan_purchase" and receipt.amount_ugx == 35_000
     assert (receipt.efris_fdn, receipt.efris_verification_code) == ("FDN123", "VC456")
@@ -126,12 +133,12 @@ def test_admin_can_approve_before_the_merchant_claims(session):
     merchant = make_merchant(session, plan=None, status=MerchantStatus.PENDING)
     request = plans.create_plan_request(session, merchant, "daily_gold", T0)
     assert plans.approve_plan_request(session, request, "a", T0, efris_fdn="F", efris_verification_code="V")
-    assert merchant.status == MerchantStatus.ACTIVE
+    assert merchant.held_request_id == request.id
 
 
 def test_approval_without_the_fdn_starts_the_plan_and_owes_efris(session):
     """URA allows 24 hours: the plan starts now, the receipt waits for the FDN."""
-    merchant = make_merchant(session, plan=None, status=MerchantStatus.PENDING)
+    merchant = make_merchant(session, plan=None, status=MerchantStatus.ACTIVE)  # reviewed before
     request = plans.create_plan_request(session, merchant, "weekly_gold", T0)
     approval = plans.approve_plan_request(session, request, "a", T0)
     assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 20

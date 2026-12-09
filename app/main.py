@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app import checkin, privacy, receipts, riders, webhooks
 from app.config import get_settings
+from app.dashboard import views as dashboard
 from app.db import get_session
 from app.payments import callbacks as payment_callbacks
 
@@ -31,6 +32,7 @@ def create_app() -> FastAPI:
     app.include_router(privacy.router)
     app.include_router(checkin.router)
     app.include_router(riders.router)
+    dashboard.install(app)
 
     @app.get("/healthz")
     def healthz(session: Session = Depends(get_session)):

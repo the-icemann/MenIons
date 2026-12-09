@@ -412,6 +412,50 @@ anything that doesn't add up. /reconcile runs it any time.
 
 
 ========================================================================
+PART 10: THE ADMIN DASHBOARD (<PUBLIC_BASE_URL>/admin)
+========================================================================
+
+Built 1 Dec 2026. Sign in with Google, then a 6-digit code from an
+authenticator app. New shops now pay first and wait for your review there:
+their plan starts when you approve them.
+
+10.1 [YOU] Google Cloud Console (console.cloud.google.com), any project:
+     APIs & Services -> OAuth consent screen: External, app name
+     Men-Ions, your email. Then Credentials -> Create credentials ->
+     OAuth client ID -> Web application.
+        Authorised redirect URI:
+            https://api.menions.com/admin/auth/callback
+        (and http://localhost:8000/admin/auth/callback for this machine)
+
+10.2 [YOU] In .env (and Railway's Variables), typed by you, never pasted
+     into a chat:
+        OWNER_EMAILS=you@gmail.com
+        ADMIN_EMAILS=colleague@gmail.com
+        GOOGLE_CLIENT_ID=<from 10.1>
+        GOOGLE_CLIENT_SECRET=<from 10.1>
+     Owners can approve, turn down and refund; everyone in ADMIN_EMAILS can
+     only look. Leave OWNER_EMAILS empty and every admin is an owner.
+     Every sign-in, refused attempt and lock-out is sent to ADMIN_PHONES on
+     WhatsApp. Outside WhatsApp's 24-hour window that needs the
+     WHATSAPP_UPDATE_TEMPLATE (step 7.2); without it routine sign-in
+     notes are skipped and warnings show on the dashboard overview instead.
+     Then the database update: docker compose run --rm api alembic upgrade head
+     (Railway runs it by itself on deploy.)
+     Also on Railway: FORWARDED_ALLOW_IPS=*  so the Activity page records the
+     visitor's real address instead of Railway's proxy. (Only on Railway, where
+     every request comes through its proxy; never on a server open to the internet.)
+
+10.3 [YOU] Open /admin, sign in with Google, scan the QR code with Google
+     Authenticator or Authy, type the code. Each admin does this once.
+     Lost phone? python -m app.dashboard reset-2fa you@gmail.com
+
+10.4 [YOU] Optional: Conversations -> Connect the Kapso inbox, to see the
+     WhatsApp chats inside the dashboard (needs WHATSAPP_PROVIDER=kapso).
+
+The WhatsApp admin commands keep working alongside the dashboard.
+
+
+========================================================================
 QUICK REFERENCE
 ========================================================================
 
