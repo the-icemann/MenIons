@@ -589,3 +589,18 @@ def test_overview_alerts_are_short_cards_with_repeats_folded(web, session):
     assert "Show the 3 messages" in page and "note 2" in page
     assert "Delivery code locked" in page and "order MNI-0042" in page
     assert "Something new" in page
+
+
+def test_whatsapp_errors_are_explained_and_folded(web, session):
+    signed_in(web, session)
+    error = {"code": 131031, "href": "https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes/",
+             "title": "Business Account locked", "error_data": {"details": "Account has been locked"}}  # fmt: skip
+    for i in range(3):
+        session.add(AdminAlert(kind="message_failed", at=utcnow() - timedelta(minutes=i),
+                               data={"message_id": f"wamid.{i}", "error": error}))  # fmt: skip
+    session.add(AdminAlert(kind="message_failed", at=utcnow(), data={"message_id": "wamid.x", "error": "timeout"}))
+    session.flush()
+    page = web.get("/admin").text
+    assert page.count("WhatsApp refused a message") == 2 and "×3" in page and "error 131031" in page
+    assert "Business Account locked" in page and "WhatsApp Manager" in page and "Account has been locked" in page
+    assert "wamid" not in page and "&#39;code&#39;" not in page  # no raw dict
