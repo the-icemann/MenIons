@@ -28,6 +28,36 @@ class Card:
 NOT_SENT = "Outside the 24-hour window: they haven't written to us in the last day, and no template is set up."
 
 
+# What to do about the WhatsApp (Meta) errors we have met.
+# All codes: developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes
+WHATSAPP_HINTS = {
+    131031: "Meta has locked the WhatsApp Business account or the number's registration: check WhatsApp Manager "
+    "and Account Quality, or reconnect the number in Kapso.",
+    131047: "More than 24 hours since they last wrote: only a template can reach them.",
+    131026: "The number can't receive the message (not on WhatsApp, or an old app).",
+    131056: "Too many messages to the same number in a short time.",
+    131049: "Meta held it back to protect the number's quality.",
+    130472: "The person is part of a Meta experiment and can't be messaged right now.",
+}
+
+
+def _whatsapp_error(error: Any) -> tuple[int | None, str, str]:
+    """(code, title, details) from what Kapso/Meta reported: a dict, or text if it came as a string."""
+    if isinstance(error, dict):
+        try:
+            code = int(error.get("code"))
+        except (TypeError, ValueError):
+            code = None
+        title = str(error.get("title") or error.get("message") or "WhatsApp reported it as failed")
+        data = error.get("error_data")
+        details = str(data.get("details") or "") if isinstance(data, dict) else ""
+        if details.rstrip(".") == title.rstrip("."):
+            details = ""
+        return code, title.rstrip("."), details
+    text = str(error or "").strip()
+    return None, (text[:120] or "WhatsApp reported it as failed").rstrip("."), text if len(text) > 120 else ""
+
+
 def _phone(data: dict[str, Any]) -> str:
     p = str(data.get("phone") or "")
     return local_phone(p) if p else ""
@@ -56,8 +86,10 @@ def _card(a: AdminAlert) -> Card:
         return card("bad", "WhatsApp message failed", "Sending raised an error.", _phone(d),
                     [d["error"]] if d.get("error") else [])  # fmt: skip
     if kind == "message_failed":
-        return card("bad", "WhatsApp rejected a message", str(d.get("error") or "WhatsApp reported it as failed.")[:160],  # noqa: E501
-                    "", [str(d.get("error"))] if d.get("error") else [])  # fmt: skip
+        code, what, more = _whatsapp_error(d.get("error"))
+        hint = WHATSAPP_HINTS.get(code, "")
+        return card("bad", "WhatsApp refused a message", f"{what}. {hint}".strip(),
+                    f"error {code}" if code else "", [more] if more else [])  # fmt: skip
     if kind == "drop_code_locked":
         return card("bad", "Delivery code locked", f"{d.get('attempts', 3)} wrong codes. Call the customer, then /unlock.",  # noqa: E501
                     order)  # fmt: skip
