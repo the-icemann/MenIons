@@ -479,6 +479,11 @@ card (not prepaid). If a charge fails, Railway stops the app.
         Uvicorn running on http://0.0.0.0:...
     If it stops with "...is not allowed when ENV=production" or
     "...needs ...", a variable from 9.6 is missing.
+    If you see "Uvicorn running on http://0.0.0.0:8000" with "Started
+    server process [1]" and no "worker started", Railway isn't using the
+    start script: Settings -> Deploy -> Custom Start Command must be
+    bash scripts/start-railway.sh (empty also works since 13 Dec: the
+    image runs it by default, database update included).
 
 9.8 [NOT RUN] App service -> Settings -> Networking:
       a) Generate Domain. Railway gives an address like

@@ -76,3 +76,4 @@ class StatusUpdate(InboundEvent):
 @dataclass(frozen=True, kw_only=True)
 class UnknownEvent(InboundEvent):
     raw: Any
+    reason: str = ""  # set when the item was understood but deliberately not acted on

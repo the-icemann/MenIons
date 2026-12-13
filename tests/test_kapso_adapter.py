@@ -105,3 +105,27 @@ def test_kapso_failed_status_alerts_an_admin(session, client):
     alert = session.execute(select(AdminAlert)).scalar_one()
     assert alert.kind == "message_failed" and alert.data["error"]["code"] == 131047
     assert session.scalar(select(WebhookEvent.processed).where(WebhookEvent.provider_message_id.like("%failed"))) is True
+
+
+def test_imported_chat_history_is_never_answered(session, client):
+    """Connecting a WhatsApp Business app number (coexistence) can copy old chats in as
+    'inbound' messages with origin history_sync. They're stored, and the bot stays silent."""
+    payload = fixture_payload("kapso_text")
+    payload["message"]["kapso"]["origin"] = "history_sync"
+    payload["message"]["id"] = "wamid.HISTORY1"
+    event = one(payload)
+    assert isinstance(event, UnknownEvent) and event.reason == "history_sync"
+
+    use_settings(client, whatsapp_webhook_signature="kapso", kapso_webhook_secret="kapso-secret")
+    body = json.dumps(payload).encode()
+    headers = {"content-type": "application/json", "X-Webhook-Signature": sign("kapso-secret", body)}
+    assert client.post(URL, content=body, headers=headers).status_code == 200
+    (row,) = stored(session)
+    assert (row.provider_message_id, row.kind, row.processed) == ("wamid.HISTORY1", "unknown", True)
+    assert session.get(Conversation, SENDER) is None  # nobody was answered, no chat was started
+
+
+def test_messages_typed_in_the_business_app_are_not_treated_as_a_customer_writing():
+    payload = fixture_payload("kapso_text")
+    payload["message"]["kapso"].update(origin="business_app", direction="outbound", status="sent", statuses=[])
+    assert isinstance(one(payload), StatusUpdate)

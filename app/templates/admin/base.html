@@ -28,30 +28,39 @@
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
 
-  /* Layout: a full-height dark sidebar and a roomy, centred content column */
-  .shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh;
-           background: linear-gradient(to right, var(--side) 248px, var(--bg) 248px); }
-  nav.side { color: var(--side-ink); padding: 26px 16px; position: sticky; top: 0; height: 100vh;
-             display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
-  nav.side .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px;
-                    color: #fff; padding: 0 12px 26px; letter-spacing: .01em; }
-  nav.side .brand .logo { width: 32px; height: 32px; border-radius: 9px; background: var(--accent);
-                          display: grid; place-items: center; color: #fff; font-size: 15px; }
+  /* Layout: a full-height dark sidebar and a roomy, centred content column. minmax(0, 1fr) lets the
+     column shrink below its widest table, so wide tables scroll inside their panel, never the page. */
+  html, body { overflow-x: hidden; }
+  .shell { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
+  .topbar { display: none; }
+  nav.side { color: var(--side-ink); padding: 24px 14px; position: sticky; top: 0; height: 100vh;
+             display: flex; flex-direction: column; gap: 2px; overflow-y: auto; background: var(--side);
+             background-image: radial-gradient(120% 60% at 0% 0%, rgba(79,191,137,.14), transparent 60%); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px;
+           color: #fff; letter-spacing: .01em; }
+  nav.side .brand { padding: 0 12px 24px; }
+  .brand .logo { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff;
+                 font-size: 15px; background: linear-gradient(135deg, #2f9a68, #1f7a50);
+                 box-shadow: 0 4px 12px rgba(31,122,80,.35), inset 0 1px 0 rgba(255,255,255,.2); }
+  .brand small { display: block; font-size: 11px; font-weight: 500; color: var(--side-muted); letter-spacing: .04em; }
   nav.side .group { color: var(--side-muted); font-size: 11px; font-weight: 600; text-transform: uppercase;
-                    letter-spacing: .08em; padding: 16px 12px 6px; }
-  nav.side a { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
-               color: var(--side-ink); font-size: 14.5px; }
-  nav.side a svg { width: 18px; height: 18px; flex: none; opacity: .8; }
+                    letter-spacing: .08em; padding: 18px 12px 6px; }
+  nav.side a { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
+               color: var(--side-ink); font-size: 14.5px; transition: background .15s, color .15s; }
+  nav.side a svg { width: 18px; height: 18px; flex: none; opacity: .75; }
   nav.side a:hover { text-decoration: none; background: var(--side-hover); }
   nav.side a.on { background: var(--side-on); color: #fff; font-weight: 600; }
+  nav.side a.on::before { content: ""; position: absolute; left: -14px; top: 8px; bottom: 8px; width: 3px;
+                          border-radius: 0 3px 3px 0; background: #4fbf89; }
   nav.side a.on svg { opacity: 1; }
   nav.side .foot { margin-top: auto; padding: 18px 12px 0; border-top: 1px solid var(--side-hover); }
-  nav.side .me { color: var(--side-muted); font-size: 12.5px; word-break: break-all; margin-bottom: 10px; }
+  nav.side .me { color: var(--side-muted); font-size: 12.5px; word-break: break-all; margin-bottom: 12px; }
   nav.side .me .role { color: var(--side-ink); font-weight: 600; margin-top: 2px; }
   nav.side .foot .btn { background: transparent; color: var(--side-ink); border-color: var(--side-on); width: 100%; }
-  main { padding: 40px 48px 64px; max-width: 1280px; width: 100%; margin: 0 auto; }
+  nav.side .close, .scrim { display: none; }
+  main { padding: 40px 48px 64px; max-width: 1280px; width: 100%; margin: 0 auto; min-width: 0; }
 
-  h1 { font-size: 26px; font-weight: 700; letter-spacing: -.01em; margin: 0 0 28px; }
+  h1 { font-size: 26px; font-weight: 750; letter-spacing: -.015em; margin: 0 0 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   h2 { font-size: 17px; font-weight: 650; margin: 44px 0 14px; }
   p { margin: 0 0 12px; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
@@ -59,10 +68,11 @@
   main > .panel + .panel { margin-top: 18px; }
   .panel + p, .scroll + p { margin-top: 12px; }
   .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
-  a.panel { transition: border-color .15s, transform .15s; }
+  a.panel { transition: border-color .15s, transform .15s, box-shadow .15s; }
+  a.panel:hover { box-shadow: 0 6px 20px rgba(16,24,20,.08); }
   a.panel:hover { text-decoration: none; border-color: var(--accent); transform: translateY(-1px); }
   .stat { display: flex; flex-direction: column; gap: 4px; }
-  .stat .label { color: var(--muted); font-size: 13px; font-weight: 500; }
+  .stat .label { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
   .stat .value { font-size: 30px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2;
                  font-variant-numeric: tabular-nums; }
   .stat .sub { color: var(--muted); font-size: 12.5px; }
@@ -86,10 +96,11 @@
   .pill.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
   .muted { color: var(--muted); }
   .small { font-size: 13px; }
-  .flash { background: var(--info-soft); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 24px; }
+  .flash { background: var(--info-soft); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 24px; }
   .btn { display: inline-block; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
          padding: 9px 16px; border-radius: 10px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
-  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600;
+                 box-shadow: 0 2px 8px rgba(31,122,80,.25); }
   .btn.danger { color: var(--bad); border-color: var(--bad); }
   .btn:hover { text-decoration: none; filter: brightness(.96); }
   input[type=text], input[type=email], input[inputmode], textarea { font: inherit; padding: 10px 12px; border-radius: 10px;
@@ -113,37 +124,78 @@
   .alert-text { margin-bottom: 4px; }
 
   @media (max-width: 900px) {
-    .shell { grid-template-columns: 1fr; background: var(--bg); }
-    nav.side { position: sticky; z-index: 5; height: auto; flex-direction: row; align-items: center;
-               overflow-x: auto; gap: 4px; padding: 10px 14px; background: var(--side); }
-    nav.side .brand { padding: 0 10px 0 0; font-size: 16px; white-space: nowrap; }
-    nav.side .brand .logo { width: 28px; height: 28px; }
-    nav.side .group, nav.side .me { display: none; }
-    nav.side a { white-space: nowrap; padding: 8px 12px; }
-    nav.side .foot { margin: 0 0 0 8px; padding: 0; border: 0; }
-    nav.side .foot .btn { width: auto; white-space: nowrap; }
-    main { padding: 24px 16px 48px; }
-    h1 { font-size: 22px; margin-bottom: 20px; }
-    h2 { margin-top: 32px; }
-    .panel { padding: 18px; }
-    .grid { gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-    .stat .value { font-size: 24px; }
-    th, td { padding: 12px 12px; }
+    .shell { grid-template-columns: minmax(0, 1fr); }
+    /* A slim sticky bar with the brand and a menu button; the sidebar becomes a drawer. */
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; position: sticky; top: 0;
+              z-index: 20; padding: 10px 12px 10px 16px; padding-top: max(10px, env(safe-area-inset-top));
+              background: var(--side); box-shadow: 0 1px 0 rgba(255,255,255,.04), 0 6px 18px rgba(0,0,0,.12); }
+    .topbar .brand { font-size: 16px; }
+    .topbar .brand .logo { width: 30px; height: 30px; }
+    .topbar .page { color: var(--side-muted); font-size: 13px; font-weight: 500; margin-left: auto;
+                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .menu-btn { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 11px;
+                border: 1px solid var(--side-on); background: transparent; color: #fff; cursor: pointer; }
+    .menu-btn svg { width: 22px; height: 22px; }
+    nav.side { position: fixed; inset: 0 auto 0 0; z-index: 40; width: min(300px, 86vw); height: 100%;
+               padding: 18px 14px max(18px, env(safe-area-inset-bottom)); transform: translateX(-102%);
+               transition: transform .25s ease, visibility 0s linear .25s; box-shadow: 8px 0 30px rgba(0,0,0,.3); visibility: hidden; }
+    nav.side .head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; }
+    nav.side .head .brand { padding: 0 0 0 8px; }
+    nav.side .close { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px;
+                      border: 0; background: var(--side-hover); color: #fff; cursor: pointer; }
+    nav.side .close svg { width: 20px; height: 20px; }
+    nav.side a { padding: 12px 12px; font-size: 15.5px; }
+    .scrim { position: fixed; inset: 0; z-index: 30; background: rgba(6,14,10,.5); backdrop-filter: blur(2px);
+             opacity: 0; transition: opacity .25s; }
+    body.menu-open { overflow: hidden; }
+    body.menu-open nav.side { transform: none; visibility: visible; transition: transform .25s ease; }
+    body.menu-open .scrim { display: block; opacity: 1; }
+    main { padding: 22px 14px 48px; }
+    h1 { font-size: 22px; margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    h2 { margin-top: 30px; }
+    .panel { padding: 16px; }
+    .panel.scroll, .panel.table { padding: 4px; }
+    .grid { gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stat .value { font-size: 22px; overflow-wrap: anywhere; }
+    th, td { padding: 11px 12px; }
     table.stack thead { display: none; }
     table.stack tr { display: block; padding: 12px 8px; border-bottom: 1px solid var(--line-soft); }
     table.stack tr:last-child { border-bottom: 0; }
     table.stack td { display: block; padding: 3px 4px; border: 0; }
-    .two { grid-template-columns: 1fr; }
-    dl.facts { grid-template-columns: 1fr; gap: 0; }
-    dl.facts dd { margin-bottom: 10px; }
+    .two { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    dl.facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    dl.facts dt { font-size: 12.5px; }
+    dl.facts dd { margin-bottom: 12px; overflow-wrap: anywhere; }
+    .btn { min-height: 42px; }
+    form .btn { width: 100%; }
+    .tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px 16px; padding: 0 14px 4px; scrollbar-width: none; }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tabs a { white-space: nowrap; flex: none; }
+    .photos img { width: calc(50% - 7px); height: auto; aspect-ratio: 1; }
+    .photos a { display: contents; }
+    .map { height: 260px; }
   }
+  @media (max-width: 380px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
 {% block head %}{% endblock %}
 </head>
 <body>
 <div class="shell">
-  <nav class="side">
+  <header class="topbar">
     <div class="brand"><span class="logo" aria-hidden="true">{{ company[:1] }}</span>{{ company }}</div>
+    <span class="page">{{ self.title() }}</span>
+    <button class="menu-btn" type="button" aria-controls="side-nav" aria-expanded="false" aria-label="Open menu" data-menu-open>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+  </header>
+  <div class="scrim" data-menu-close></div>
+  <nav class="side" id="side-nav" aria-label="Dashboard">
+    <div class="head">
+      <div class="brand"><span class="logo" aria-hidden="true">{{ company[:1] }}</span><span>{{ company }}<small>Dashboard</small></span></div>
+      <button class="close" type="button" aria-label="Close menu" data-menu-close>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
     <a href="/admin" class="{{ 'on' if nav == 'overview' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/></svg><span>Overview</span></a>
     <div class="group">Operations</div>
     <a href="/admin/approvals" class="{{ 'on' if nav == 'approvals' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg><span>Approvals</span></a>
@@ -166,6 +218,21 @@
     {% block content %}{% endblock %}
   </main>
 </div>
+<script>
+  (function () {
+    var body = document.body, btn = document.querySelector("[data-menu-open]"), nav = document.getElementById("side-nav");
+    function set(open) {
+      body.classList.toggle("menu-open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) { var first = nav.querySelector("a"); if (first) first.focus(); } else if (document.activeElement && nav.contains(document.activeElement)) { btn.focus(); }
+    }
+    btn.addEventListener("click", function () { set(true); });
+    document.querySelectorAll("[data-menu-close]").forEach(function (el) { el.addEventListener("click", function () { set(false); }); });
+    nav.querySelectorAll("a").forEach(function (a) { a.addEventListener("click", function () { set(false); }); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && body.classList.contains("menu-open")) set(false); });
+    window.matchMedia("(min-width: 901px)").addEventListener("change", function (m) { if (m.matches) set(false); });
+  })();
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>
