@@ -101,7 +101,7 @@
   (function () {
     if (!window.L) return;
     var points = JSON.parse(document.getElementById("points").textContent);
-    var map = L.map("checkins");
+    var map = L.map("checkins", { dragging: !L.Browser.mobile, scrollWheelZoom: false, tap: !L.Browser.mobile });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
     var bounds = [];
     points.forEach(function (p, i) {

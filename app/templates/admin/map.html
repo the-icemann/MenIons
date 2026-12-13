@@ -2,13 +2,39 @@
 {% block title %}Live map{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<style> #live { height: calc(100vh - 220px); min-height: 380px; } </style>
+<style>
+  .map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .map-bar .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); margin-right: auto; }
+  .map-bar .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  .map-bar .btn { padding: 7px 12px; font-size: 13px; min-height: 0; width: auto; }
+  #live { height: min(62vh, 640px); min-height: 300px; transition: height .2s; }
+  #live.hidden { display: none; }
+  /* Full screen: the map covers the page, with its own close button; Esc also closes it. */
+  body.map-full { overflow: hidden; }
+  body.map-full #live { position: fixed; inset: 0; z-index: 50; height: 100%; min-height: 0; border-radius: 0; border: 0; }
+  .map-close { display: none; position: fixed; z-index: 60; top: max(12px, env(safe-area-inset-top)); right: 12px;
+               align-items: center; gap: 6px; padding: 10px 14px; border-radius: 999px; border: 0; cursor: pointer;
+               background: #16181b; color: #fff; font: inherit; font-size: 14px; font-weight: 600;
+               box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+  body.map-full .map-close { display: inline-flex; }
+  .map-hint { font-size: 12.5px; margin: 6px 0 0; }
+  @media (max-width: 900px) { #live { height: 52vh; } }
+</style>
 {% endblock %}
 {% block content %}
 <h1>Live map</h1>
-<p class="muted small">Riders on shift at their last GPS check-in (blue: free, green: on a job) and active shops' pickup pins (grey).
-  Updates every 30 seconds. <span id="updated"></span></p>
+<p class="muted small">Riders on shift at their last GPS check-in, and active shops' pickup pins. Updates every 30 seconds.
+  <span id="updated"></span></p>
+<div class="map-bar">
+  <div class="legend"><span><i style="background:#2563eb"></i>Free rider</span><span><i style="background:#1f6f4a"></i>On a job</span>
+    <span><i style="background:#8a8d93"></i>Shop</span></div>
+  <button class="btn" type="button" id="map-fit">Fit riders</button>
+  <button class="btn" type="button" id="map-full">Full screen</button>
+  <button class="btn" type="button" id="map-toggle" aria-controls="live" aria-expanded="true">Hide map</button>
+</div>
 <div id="live" class="map"></div>
+<button class="map-close" type="button" id="map-close" aria-label="Close full-screen map">✕ Close map</button>
+<p class="map-hint muted" id="map-hint"></p>
 <h2>On shift now</h2>
 <div class="panel scroll"><table>
   <thead><tr><th>Rider</th><th>Shift started</th><th>Last check-in</th><th>Job</th></tr></thead>
@@ -19,7 +45,42 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
   (function () {
-    var map = L.map("live").setView([0.3476, 32.5825], 12);  // Kampala
+    var el = document.getElementById("live"), body = document.body, touch = L.Browser.mobile;
+    // In the page, the map doesn't take over scrolling: on phones one finger scrolls the page (use
+    // Full screen to move the map), and on computers the wheel scrolls the page until you click the map.
+    var map = L.map(el, { dragging: !touch, scrollWheelZoom: false, tap: !touch }).setView([0.3476, 32.5825], 12);  // Kampala
+    map.on("click", function () { if (!touch) map.scrollWheelZoom.enable(); });
+    el.addEventListener("mouseleave", function () { if (!body.classList.contains("map-full")) map.scrollWheelZoom.disable(); });
+    var hint = document.getElementById("map-hint");
+    hint.textContent = touch ? "Tip: tap Full screen to move and zoom the map." : "Click the map to zoom with the mouse wheel.";
+
+    function full(on) {
+      body.classList.toggle("map-full", on);
+      if (touch) { on ? map.dragging.enable() : map.dragging.disable(); }
+      on ? map.scrollWheelZoom.enable() : map.scrollWheelZoom.disable();
+      document.getElementById("map-full").textContent = on ? "Exit full screen" : "Full screen";
+      setTimeout(function () { map.invalidateSize(); }, 50);
+    }
+    function shown(on) {
+      el.classList.toggle("hidden", !on);
+      var b = document.getElementById("map-toggle");
+      b.textContent = on ? "Hide map" : "Show map"; b.setAttribute("aria-expanded", on ? "true" : "false");
+      document.getElementById("map-full").disabled = !on; document.getElementById("map-fit").disabled = !on;
+      hint.hidden = !on;
+      try { localStorage.setItem("menions.map.hidden", on ? "0" : "1"); } catch (e) {}
+      if (on) setTimeout(function () { map.invalidateSize(); }, 50);
+    }
+    document.getElementById("map-full").addEventListener("click", function () { full(!body.classList.contains("map-full")); });
+    document.getElementById("map-close").addEventListener("click", function () { full(false); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && body.classList.contains("map-full")) full(false); });
+    document.getElementById("map-toggle").addEventListener("click", function () { shown(el.classList.contains("hidden")); });
+    window.addEventListener("resize", function () { map.invalidateSize(); });
+    try { if (localStorage.getItem("menions.map.hidden") === "1") shown(false); } catch (e) {}
+    var lastBounds = [];
+    document.getElementById("map-fit").addEventListener("click", function () {
+      if (lastBounds.length) map.fitBounds(lastBounds, { padding: [40, 40], maxZoom: 15 });
+      else map.setView([0.3476, 32.5825], 12);
+    });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
     var layer = L.layerGroup().addTo(map), fitted = false;
     function time(iso) { return iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"; }
@@ -54,6 +115,7 @@
           var tr = document.createElement("tr"), td = cell("Nobody is on shift.");
           td.colSpan = 4; td.className = "muted"; tr.appendChild(td); list.appendChild(tr);
         }
+        lastBounds = bounds;
         if (!fitted && bounds.length) { map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 }); fitted = true; }
         document.getElementById("updated").textContent = "Last update " + time(new Date().toISOString()) + ".";
       });

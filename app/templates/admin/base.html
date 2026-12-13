@@ -112,7 +112,10 @@
   .two { display: grid; gap: 22px; grid-template-columns: 1fr 1fr; }
   .photos { display: flex; gap: 14px; flex-wrap: wrap; }
   .photos img { width: 190px; height: 190px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
-  .map { height: 380px; border-radius: var(--radius); border: 1px solid var(--line); }
+  /* Maps (Leaflet) keep their layers in their own stacking context, so they never cover the
+     top bar or the menu drawer. */
+  .map { height: 380px; border-radius: var(--radius); border: 1px solid var(--line); position: relative; z-index: 0;
+         isolation: isolate; overflow: hidden; }
   .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
   .tabs a { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
             color: var(--ink); font-size: 13px; }
@@ -193,6 +196,7 @@
     .photos img { width: calc(50% - 7px); height: auto; aspect-ratio: 1; }
     .photos a { display: contents; }
     .map { height: 260px; }
+    .leaflet-control-attribution { font-size: 9px; }
   }
   @media (max-width: 380px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
