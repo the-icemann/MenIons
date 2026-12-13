@@ -1,0 +1,108 @@
+"""Turns admin_alerts rows into short cards for the overview: a plain title, one line of what
+happened, who or what it concerns, and the time. Repeats of the same thing (say, five messages to
+the same phone that couldn't be sent) are folded into one card with a count; the full texts stay
+behind a "show" toggle."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from app.bots.common import local_phone
+from app.models import AdminAlert
+
+
+@dataclass
+class Card:
+    kind: str
+    tone: str  # "warn" or "bad"
+    title: str
+    summary: str
+    subject: str  # who or what it is about ("0780 448611", "order MNI-0004"); "" if nothing
+    at: datetime
+    count: int = 1
+    details: list[str] = field(default_factory=list)
+
+
+NOT_SENT = "Outside the 24-hour window: they haven't written to us in the last day, and no template is set up."
+
+
+def _phone(data: dict[str, Any]) -> str:
+    p = str(data.get("phone") or "")
+    return local_phone(p) if p else ""
+
+
+def _ugx(v: Any) -> str:
+    try:
+        return f"UGX {int(v):,}"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def _card(a: AdminAlert) -> Card:
+    d = dict(a.data or {})
+    kind = a.kind
+    order = f"order {d['order_code']}" if d.get("order_code") else ""
+
+    def card(tone: str, title: str, summary: str, subject: str = "", details: list[str] | None = None) -> Card:
+        return Card(kind, tone, title, summary, subject, a.at, details=details or [])
+
+    if kind == "message_not_sent":
+        return card("warn", "WhatsApp message not sent",
+                    NOT_SENT,
+                    _phone(d), [d["text"]] if d.get("text") else [])  # fmt: skip
+    if kind == "message_send_error":
+        return card("bad", "WhatsApp message failed", "Sending raised an error.", _phone(d),
+                    [d["error"]] if d.get("error") else [])  # fmt: skip
+    if kind == "message_failed":
+        return card("bad", "WhatsApp rejected a message", str(d.get("error") or "WhatsApp reported it as failed.")[:160],  # noqa: E501
+                    "", [str(d.get("error"))] if d.get("error") else [])  # fmt: skip
+    if kind == "drop_code_locked":
+        return card("bad", "Delivery code locked", f"{d.get('attempts', 3)} wrong codes. Call the customer, then /unlock.",  # noqa: E501
+                    order)  # fmt: skip
+    if kind == "no_rider_on_shift":
+        return card("warn", "No rider on shift", "An order is ready but no rider could be offered it.", order)
+    if kind == "efris_overdue":
+        return card("warn", "URA e-receipt overdue", "Issue it on URA's portal, then send /fdn.",
+                    str(d.get("reference") or ""))  # fmt: skip
+    if kind == "efris_unrecorded":
+        return card("warn", "URA e-receipt not recorded", f"FDN {d.get('fdn') or '-'} came back but wasn't saved.",
+                    str(d.get("reference") or ""))  # fmt: skip
+    if kind == "payment_amount_mismatch":
+        return card("bad", "Payment amount didn't match",
+                    f"Expected {_ugx(d.get('expected'))}, received {d.get('currency', '')} {d.get('amount', '')}. "
+                    "Plan not started.",
+                    str(d.get("deposit_id") or "")[:13])  # fmt: skip
+    if kind == "extra_payment":
+        return card("bad", "Extra payment received", "Paid again for a plan that was already settled. Refund it.",
+                    str(d.get("reference") or ""))  # fmt: skip
+    if kind == "cash_handover_difference":
+        return card("bad", "Cash handover difference",
+                    f"Expected {_ugx(d.get('expected_ugx'))}, received {_ugx(d.get('received_ugx'))}.",
+                    str(d.get("date") or ""))  # fmt: skip
+    if kind.startswith("unknown_"):
+        return card("warn", f"Unknown pawaPay {kind.removeprefix('unknown_')}",
+                    f"pawaPay told us about a transaction we didn't start (status {d.get('status') or '-'}).",
+                    str(d.get("id") or "")[:13])  # fmt: skip
+    # Anything new: the kind as a title and the data, briefly.
+    summary = " · ".join(f"{k.replace('_', ' ')}: {v}" for k, v in d.items() if k != "text")
+    return card("warn", kind.replace("_", " ").capitalize(), summary[:160], _phone(d),
+                [d["text"]] if d.get("text") else [])  # fmt: skip
+
+
+def cards(alerts: list[AdminAlert]) -> list[Card]:
+    """Newest first; the same kind about the same subject is folded into the newest card."""
+    out: list[Card] = []
+    seen: dict[tuple[str, str], Card] = {}
+    for a in sorted(alerts, key=lambda x: (x.at, x.id), reverse=True):
+        c = _card(a)
+        key = (c.kind, c.subject)
+        if c.subject and key in seen:
+            first = seen[key]
+            first.count += 1
+            first.details.extend(c.details)
+            continue
+        seen[key] = c
+        out.append(c)
+    return out
