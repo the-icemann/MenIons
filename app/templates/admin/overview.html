@@ -5,8 +5,8 @@
 <div class="grid">
   <a class="panel stat" href="/admin/approvals" style="color:inherit">
     <div class="label">Waiting for approval</div>
-    <div class="value">{{ o.awaiting_shops + o.awaiting_riders }}</div>
-    <div class="sub">{{ o.awaiting_shops }} shop(s) · {{ o.awaiting_riders }} rider(s)</div>
+    <div class="value">{{ o.awaiting_payments + o.awaiting_shops + o.awaiting_riders }}</div>
+    <div class="sub">{{ o.awaiting_payments }} payment(s) · {{ o.awaiting_shops }} shop(s) · {{ o.awaiting_riders }} rider(s)</div>
   </a>
   <a class="panel stat" href="/admin/merchants?status=ACTIVE" style="color:inherit">
     <div class="label">Active shops</div><div class="value">{{ o.active_shops }}</div>

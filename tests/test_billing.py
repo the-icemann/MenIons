@@ -97,7 +97,7 @@ def test_pay_by_pin_prompt_starts_the_plan_and_the_fdn_brings_the_receipt(sessio
     out = tap(session, merchant.phone, f"pay:{request.id}")
     deposit = only_deposit(session, request)
     sent = gateway.deposits[deposit.deposit_id]
-    assert (sent["amount"], sent["phone"], sent["provider"]) == ("35000", "+256772000111", MTN)
+    assert (sent["amount"], sent["phone"], sent["provider"]) == ("38000", "+256772000111", MTN)
     assert sent["message"] == "MenIons Weekly Gold" and deposit.status == "ACCEPTED"
     assert "MTN Mobile Money PIN" in body(out, merchant.phone)
     assert "Waiting for you to approve" in body(say(session, merchant.phone, "hello?"), merchant.phone)
@@ -113,7 +113,7 @@ def test_pay_by_pin_prompt_starts_the_plan_and_the_fdn_brings_the_receipt(sessio
     assert f"/admin/merchants/{merchant.id}" in admin and f"/fdn {request.momo_reference}" in admin
     assert "TIN: none" in admin
     _, out = run(session, merchants.approve, merchant, "boss", T0 + timedelta(minutes=30))
-    assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 20
+    assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 28
     assert "m:book" in rows(out, merchant.phone)
     doc = session.execute(select(FiscalDocument).where(FiscalDocument.plan_request_id == request.id)).scalar_one()
     assert doc.status == "PENDING" and session.query(Receipt).count() == 0
@@ -248,7 +248,7 @@ def test_callback_checks_with_pawapay_and_starts_the_plan(session, client, gatew
     deposit = only_deposit(session, request)
 
     # A callback claiming success means nothing until pawaPay itself says so.
-    fake = {"depositId": deposit.deposit_id, "status": "COMPLETED", "amount": "35000", "currency": "UGX"}
+    fake = {"depositId": deposit.deposit_id, "status": "COMPLETED", "amount": "38000", "currency": "UGX"}
     assert client.post(CALLBACK, json=fake).status_code == 200
     assert merchant.status == MerchantStatus.PENDING and deposit.status == "ACCEPTED"
 
@@ -381,7 +381,7 @@ def test_an_extra_payment_is_flagged_and_refunded_without_ending_the_plan(sessio
     merchant, request, first = _paid_by_pin(session, gateway)
     second = Deposit(
         deposit_id="11111111-2222-4333-8444-555555555555", plan_request_id=request.id, payer_phone=merchant.phone,
-        provider=MTN, amount_ugx=35_000, status="ACCEPTED", created_at=T0, updated_at=T0,
+        provider=MTN, amount_ugx=38_000, status="ACCEPTED", created_at=T0, updated_at=T0,
     )  # fmt: skip
     session.add(second)
     session.flush()
@@ -395,7 +395,7 @@ def test_an_extra_payment_is_flagged_and_refunded_without_ending_the_plan(sessio
     assert refund.deposit_id == second.id
     gateway.complete_refund(refund.refund_id)
     _, out = run(session, billing.poll_refunds, refund.created_at + timedelta(minutes=2))
-    assert request.status == "APPROVED" and merchant.drops_left == 20
+    assert request.status == "APPROVED" and merchant.drops_left == 28
     assert "extra" in body(out, merchant.phone)
     assert not any("no plan and no refund" in i for i in billing.reconcile(session, T0))
 
@@ -422,7 +422,7 @@ def test_daily_summary(session):
     _, request, doc = _approved(session)
     billing.record_fdn(session, doc, "F1", "C1", "admin", T0)
     text = billing.daily_summary(session, T0 + timedelta(days=1))
-    assert "1 plan sale(s), UGX 35,000" in text and "all agree" in text
+    assert "1 plan sale(s), UGX 38,000" in text and "all agree" in text
 
 
 def test_worker_runs_daily_jobs_once_a_day_after_seven(session, monkeypatch):
@@ -467,17 +467,17 @@ def test_pawapay_initiate_sends_v2_deposit(session):
         seen["path"], seen["json"] = request.url.path, __import__("json").loads(request.content)
         return httpx.Response(200, json={"depositId": seen["json"]["depositId"], "status": "ACCEPTED"})
 
-    result = _client(handler).initiate_deposit("d-1", 35000, "+256772000111", MTN, "MenIons Weekly Gold")
+    result = _client(handler).initiate_deposit("d-1", 38000, "+256772000111", MTN, "MenIons Weekly Gold")
     assert result.status == "ACCEPTED" and seen["path"] == "/v2/deposits"
     assert seen["json"] == {
-        "depositId": "d-1", "amount": "35000", "currency": "UGX", "customerMessage": "MenIons Weekly Gold",
+        "depositId": "d-1", "amount": "38000", "currency": "UGX", "customerMessage": "MenIons Weekly Gold",
         "payer": {"type": "MMO", "accountDetails": {"phoneNumber": "256772000111", "provider": MTN}},
     }  # fmt: skip
 
 
 def test_pawapay_status_found_not_found_and_errors(session):
     found = {"status": "FOUND", "data": {
-        "depositId": "d-1", "status": "FAILED", "amount": "35000", "currency": "UGX",
+        "depositId": "d-1", "status": "FAILED", "amount": "38000", "currency": "UGX",
         "payer": {"type": "MMO", "accountDetails": {"phoneNumber": "256772000111", "provider": MTN}},
         "failureReason": {"failureCode": "PAYMENT_NOT_APPROVED", "failureMessage": "no PIN"},
     }}  # fmt: skip

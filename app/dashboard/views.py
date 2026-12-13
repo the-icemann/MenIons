@@ -17,15 +17,17 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import billing, plans
 from app import merchants as shops
 from app import riders as rider_apps
+from app.bots import admin as admin_bot
 from app.bots.common import local_phone, ugx
 from app.clock import KAMPALA, utcnow
 from app.config import get_settings
 from app.dashboard import activity, auth, data, totp
 from app.db import get_session
 from app.messaging import deliver, discard_outbox, take_outbox
-from app.models import AdminSession, AdminUser, AppSetting, Merchant, Rider, RiderApplication
+from app.models import AdminSession, AdminUser, AppSetting, Merchant, PlanRequest, Rider, RiderApplication
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin")
@@ -42,6 +44,8 @@ KAPSO_EMBED_KEY = "kapso_inbox_embed_url"
 
 
 def _when(at: datetime | None, fmt: str = "%d %b %Y %H:%M") -> str:
+    if plans.never_ends(at):
+        return "no expiry"
     return at.astimezone(KAMPALA).strftime(fmt) if at else "-"
 
 
@@ -279,6 +283,7 @@ def approvals(request: Request, session: Session = Depends(get_session)):
     held = shops.awaiting_review(session)
     return _render(request, "approvals.html", {
         "signed": signed, "nav": "approvals", "shops": held, "applications": waiting, "decided": decided,
+        "payments": data.payments_to_confirm(session),
         "held_requests": {m.id: data.merchant_detail(session, m, utcnow()).held for m in held},
     })  # fmt: skip
 
@@ -309,13 +314,13 @@ def merchant_page(request: Request, merchant_id: int, session: Session = Depends
     merchant = _merchant(session, merchant_id)
     now = utcnow()
     detail = data.merchant_detail(session, merchant, now)
-    from app import plans
-
+    claimed = data.claimed_request(session, merchant)
     return _render(request, "merchant.html", {
         "signed": signed, "nav": "merchants", "d": detail, "m": merchant,
         "plan": plans.get_plan(merchant.plan) if merchant.plan else None,
         "plan_live": plans.plan_active(merchant, now),
         "by_hand": shops.paid_by_hand(session, merchant), "csrf": signed.session.csrf_token,
+        "claimed": claimed, "claimed_plan": plans.get_plan(claimed.plan) if claimed else None,
         "base": get_settings().public_base_url.rstrip("/"),
     })  # fmt: skip
 
@@ -373,6 +378,78 @@ def merchant_reject(
     _commit_and_send(session, now)
     how = "recorded as sent back by hand" if refund.method == "manual" else "sent to pawaPay"
     return _back(f"/admin/merchants/{merchant_id}", f"Turned down. Refund {how}.")
+
+
+# --- Hand payments: the dashboard's twin of /approve and /reject ---------------------------------
+
+
+def _claimed(session: Session, request_id: int) -> tuple[PlanRequest, Merchant]:
+    request = session.get(PlanRequest, request_id)
+    if request is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return request, _merchant(session, request.merchant_id)
+
+
+@router.post("/payments/{request_id}/confirm")
+def payment_confirm(
+    request: Request,
+    request_id: int,
+    approve_shop: str = Form(""),
+    csrf: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    """The money is in the Mobile Money account: the plan starts (a renewal queues). A new shop
+    can be approved in the same step (approve_shop=yes), or left for review."""
+    signed = _owner_guard(session, request, csrf, "confirm a payment")
+    plan_request, merchant = _claimed(session, request_id)
+    back = f"/admin/merchants/{merchant.id}"
+    now = utcnow()
+    email = signed.admin.email
+    discard_outbox(session)
+    try:
+        approval = plans.approve_plan_request(session, plan_request, email, now)
+        if approval is None:
+            session.rollback()
+            return _back(back, f"{plan_request.momo_reference} was already confirmed.")
+        if approval.held and approve_shop == "yes":
+            start = shops.approve(session, merchant, email, now)
+            if approval.receipt is None:
+                billing.ask_admins_for_fdn(session, approval.fiscal)
+            msg = f"Payment confirmed and shop approved: {start.plan.name} started."
+        else:
+            admin_bot.announce_payment_approval(session, approval, now, review_link=False)
+            msg = ("Payment confirmed. Review the shop below to start its plan." if approval.held
+                   else f"Payment confirmed: {plans.get_plan(plan_request.plan).name} "
+                        + ("queued after the current plan." if approval.start.queued else "started."))  # fmt: skip
+    except (plans.PlanError, shops.ReviewError) as exc:
+        session.rollback()
+        return _back(back, str(exc))
+    both = approve_shop == "yes" and approval.held
+    activity.record(session, request, "payment_confirmed", email, now, shop=merchant.shop_name,
+                    merchant_id=merchant.id, reference=plan_request.momo_reference,
+                    amount=plan_request.amount_ugx, shop_approved="yes" if both else None)  # fmt: skip
+    _commit_and_send(session, now)
+    return _back(back, msg)
+
+
+@router.post("/payments/{request_id}/reject")
+def payment_reject(request: Request, request_id: int, csrf: str = Form(""), session: Session = Depends(get_session)):
+    """The money never arrived: the merchant is told to check and try again."""
+    signed = _owner_guard(session, request, csrf, "mark a payment as not received")
+    plan_request, merchant = _claimed(session, request_id)
+    back = f"/admin/merchants/{merchant.id}"
+    now = utcnow()
+    discard_outbox(session)
+    try:
+        plans.reject_plan_request(session, plan_request, signed.admin.email, now)
+    except plans.PlanError as exc:
+        session.rollback()
+        return _back(back, str(exc))
+    admin_bot.tell_payment_not_found(session, plan_request)
+    activity.record(session, request, "payment_not_received", signed.admin.email, now, shop=merchant.shop_name,
+                    merchant_id=merchant.id, reference=plan_request.momo_reference)  # fmt: skip
+    _commit_and_send(session, now)
+    return _back(back, f"Marked as not received; {merchant.shop_name} was told.")
 
 
 # --- Riders and the map ------------------------------------------------------------------------

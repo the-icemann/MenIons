@@ -38,9 +38,9 @@ def body(out, phone=None):
 
 
 def test_renewing_the_same_plan_early_waits_for_the_current_one(session):
-    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant = make_merchant(session, plan="monthly_bronze", at=START)
     merchant.drops_left = 12
-    request, approval = pay(session, merchant, "monthly", kla("2026-12-25 10:00"))
+    request, approval = pay(session, merchant, "monthly_bronze", kla("2026-12-25 10:00"))
     assert approval.start.queued and approval.start.starts == END
     assert merchant.queued_request_id == request.id and request.starts_at == END
     assert (merchant.plan_starts, merchant.drops_left) == (START, 12)  # nothing changed yet
@@ -51,41 +51,41 @@ def test_renewing_the_same_plan_early_waits_for_the_current_one(session):
     assert merchant.queued_request_id == request.id
     renewals.watch(session, END + timedelta(hours=5))  # a late check loses nothing
     assert merchant.queued_request_id is None
-    assert (merchant.plan_starts, merchant.drops_left) == (END, 53)
+    assert (merchant.plan_starts, merchant.drops_left) == (END, 72)
     assert merchant.plan_ends == kla("2027-02-01 09:00")
-    assert "Monthly* plan is active" in body(take_outbox(session), merchant.phone)
+    assert "Monthly Bronze* plan is active" in body(take_outbox(session), merchant.phone)
 
 
 def test_running_out_of_drops_starts_the_renewal_at_once(session):
-    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant = make_merchant(session, plan="monthly_bronze", at=START)
     merchant.drops_left = 1
-    pay(session, merchant, "monthly", kla("2026-12-20 10:00"))
+    pay(session, merchant, "monthly_bronze", kla("2026-12-20 10:00"))
     order = book(session, merchant, at=kla("2026-12-20 11:00"))
     assert merchant.drops_left == 0 and order.drop_kind == "plan"
     assert plans.drop_refusal(merchant, kla("2026-12-20 12:00")) == "no_drops_left"
     started = plans.roll_over(session, merchant, kla("2026-12-20 12:00"))
-    assert started is not None and merchant.plan_starts == kla("2026-12-20 12:00") and merchant.drops_left == 53
+    assert started is not None and merchant.plan_starts == kla("2026-12-20 12:00") and merchant.drops_left == 72
 
 
 def test_switching_plans_starts_now_and_the_old_drops_expire(session):
     merchant = make_merchant(session, plan="weekly_gold", at=START)
     merchant.drops_left = 7
-    _, approval = pay(session, merchant, "monthly", kla("2026-12-03 10:00"))
+    _, approval = pay(session, merchant, "monthly_bronze", kla("2026-12-03 10:00"))
     assert not approval.start.queued
-    assert (merchant.plan, merchant.drops_left, merchant.queued_request_id) == ("monthly", 53, None)
+    assert (merchant.plan, merchant.drops_left, merchant.queued_request_id) == ("monthly_bronze", 72, None)
 
 
 def test_a_finished_plan_renews_at_once(session):
     merchant = make_merchant(session, plan="weekly_gold", at=START)
     merchant.drops_left = 0
     _, approval = pay(session, merchant, "weekly_gold", kla("2026-12-03 10:00"))
-    assert not approval.start.queued and merchant.drops_left == 20
+    assert not approval.start.queued and merchant.drops_left == 28
 
 
 def test_refunding_a_renewal_that_hasnt_started_leaves_the_current_plan(session):
-    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant = make_merchant(session, plan="monthly_bronze", at=START)
     merchant.drops_left = 12
-    request, _ = pay(session, merchant, "monthly", kla("2026-12-25 10:00"))
+    request, _ = pay(session, merchant, "monthly_bronze", kla("2026-12-25 10:00"))
     refund = billing.request_refund(session, request, "changed mind", "+256799999001", kla("2026-12-26 10:00"))
     if refund.status != "COMPLETED":
         billing.complete_refund(session, refund, kla("2026-12-26 10:05"))
@@ -94,9 +94,9 @@ def test_refunding_a_renewal_that_hasnt_started_leaves_the_current_plan(session)
 
 
 def test_the_receipt_of_a_queued_renewal_runs_from_when_it_starts(session):
-    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant = make_merchant(session, plan="monthly_bronze", at=START)
     merchant.drops_left = 12
-    request = plans.create_plan_request(session, merchant, "monthly", at=kla("2026-12-25 10:00"))
+    request = plans.create_plan_request(session, merchant, "monthly_bronze", at=kla("2026-12-25 10:00"))
     plans.approve_plan_request(session, request, "+256799999001", kla("2026-12-25 10:00"),
                                efris_fdn="FDN-1", efris_verification_code="VC-1")  # fmt: skip
     receipt = session.execute(
@@ -108,9 +108,9 @@ def test_the_receipt_of_a_queued_renewal_runs_from_when_it_starts(session):
 
 
 def test_a_receipt_issued_after_the_renewal_started_shows_its_real_dates(session):
-    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant = make_merchant(session, plan="monthly_bronze", at=START)
     merchant.drops_left = 1
-    request, approval = pay(session, merchant, "monthly", kla("2026-12-20 10:00"))
+    request, approval = pay(session, merchant, "monthly_bronze", kla("2026-12-20 10:00"))
     book(session, merchant, at=kla("2026-12-20 11:00"))  # last drop: the renewal starts now
     plans.roll_over(session, merchant, kla("2026-12-20 12:00"))
     receipt = billing.record_fdn(session, approval.fiscal, "FDN-2", "VC-2", "+256799999001", kla("2026-12-20 13:00"))
@@ -135,19 +135,30 @@ def test_the_give_back_curve(unused, back, days):
 
 def test_the_give_back_never_exceeds_what_was_lost_or_the_caps():
     previous = 0
-    for unused in range(0, 54):
+    for unused in range(0, 93):
         back = plans.thank_you_drops(unused)
         assert back <= unused and back < plans.GIVEBACK_MAX and back >= previous
         assert sum(plans.giveback_schedule(back)) == back
         assert max(plans.giveback_schedule(back)) <= plans.GIVEBACK_DAILY_CAP
         previous = back
-    assert plans.thank_you_drops(500) == plans.thank_you_drops(53)  # can't lose more than a month
+    # Can't lose more than the month held: the most back is 22 (Bronze), 23 (Silver), 25 (Gold).
+    assert [plans.thank_you_drops(500, k) for k in ("monthly_bronze", "monthly_silver", "monthly_gold")] == [22, 23, 25]
+
+
+def test_any_monthly_tier_renewed_as_any_monthly_tier_earns_thank_you_drops(session):
+    for old, new, back in (("monthly_bronze", "monthly_gold", 7), ("monthly_gold", "monthly_silver", 7),
+                           ("weekly_gold", "monthly_gold", 0), ("monthly_gold", "bundle", 0)):  # fmt: skip
+        merchant = make_merchant(session, plan=old, at=START)
+        merchant.drops_left = 15
+        merchant.plan_ends = END
+        pay(session, merchant, new, END + timedelta(hours=1))  # within the 3-day grace
+        assert merchant.plan == new and merchant.bonus_drops_given == back, (old, new)
 
 
 def _renewed_with(session, unused):
-    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant = make_merchant(session, plan="monthly_bronze", at=START)
     merchant.drops_left = unused
-    pay(session, merchant, "monthly", kla("2026-12-25 10:00"))
+    pay(session, merchant, "monthly_bronze", kla("2026-12-25 10:00"))
     return merchant, plans.roll_over(session, merchant, END)
 
 
@@ -176,7 +187,7 @@ def test_a_monthly_renewal_gives_drops_back_on_the_first_weeks_bonus_days(sessio
     assert plans.bonus_usable_now(merchant, friday) == 3
     first = [book(session, merchant, at=friday) for _ in range(4)]
     assert [o.drop_kind for o in first] == ["bonus", "bonus", "bonus", "plan"]  # bonus first, then plan drops
-    assert (merchant.bonus_drops_left, merchant.drops_left) == (4, 52)
+    assert (merchant.bonus_drops_left, merchant.drops_left) == (4, 71)
     # Not on other days.
     assert plans.bonus_usable_now(merchant, kla("2027-01-02 10:00")) == 0  # Saturday
     assert book(session, merchant, at=kla("2027-01-04 10:00")).drop_kind == "plan"  # Monday
@@ -189,9 +200,9 @@ def test_a_monthly_renewal_gives_drops_back_on_the_first_weeks_bonus_days(sessio
 
 
 def test_merchants_are_reminded_each_bonus_morning_until_the_drops_are_gone(session):
-    merchant = make_merchant(session, plan="monthly", at=kla("2026-12-06 10:00"))  # renews Wed 6 Jan
+    merchant = make_merchant(session, plan="monthly_bronze", at=kla("2026-12-06 10:00"))  # renews Wed 6 Jan
     merchant.drops_left = 15
-    pay(session, merchant, "monthly", kla("2027-01-02 10:00"))
+    pay(session, merchant, "monthly_bronze", kla("2027-01-02 10:00"))
     plans.roll_over(session, merchant, kla("2027-01-06 10:00"))
     assert merchant.bonus_drops_given == 7  # Thu 7: 3, Fri 8: 2, Tue 12: 2
     take_outbox(session)
@@ -250,13 +261,13 @@ def test_thank_you_drops_work_on_bonus_days_even_with_no_plan_drops_left(session
 
 
 def test_renewing_late_counts_within_three_days(session):
-    on_time = make_merchant(session, plan="monthly", at=START)
+    on_time = make_merchant(session, plan="monthly_bronze", at=START)
     on_time.drops_left = 20
-    _, approval = pay(session, on_time, "monthly", END + timedelta(days=2, hours=23))
+    _, approval = pay(session, on_time, "monthly_bronze", END + timedelta(days=2, hours=23))
     assert approval.start.bonus == 9
-    too_late = make_merchant(session, plan="monthly", at=START)
+    too_late = make_merchant(session, plan="monthly_bronze", at=START)
     too_late.drops_left = 20
-    _, approval = pay(session, too_late, "monthly", END + timedelta(days=3, hours=1))
+    _, approval = pay(session, too_late, "monthly_bronze", END + timedelta(days=3, hours=1))
     assert approval.start.bonus == 0 and too_late.bonus_drops_left == 0
 
 
@@ -272,7 +283,7 @@ def test_only_monthly_to_monthly_earns_thank_you_drops(session):
 
 
 def test_monthly_reminders_low_drops_ending_and_ended_once_each(session):
-    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant = make_merchant(session, plan="monthly_bronze", at=START)
     merchant.drops_left = 11
     take_outbox(session)
     renewals.watch(session, kla("2026-12-15 10:00"))
@@ -280,8 +291,8 @@ def test_monthly_reminders_low_drops_ending_and_ended_once_each(session):
     merchant.drops_left = 10
     renewals.watch(session, kla("2026-12-15 10:01"))
     out = take_outbox(session)
-    assert "Only *10 drops* left on your *Monthly* plan" in body(out)
-    assert ("plan:monthly", "Renew now") in out[0].buttons and out[0].optional
+    assert "Only *10 drops* left on your *Monthly Bronze* plan" in body(out)
+    assert ("plan:monthly_bronze", "Renew now") in out[0].buttons and out[0].optional
     renewals.watch(session, kla("2026-12-16 10:00"))
     assert take_outbox(session) == []
     renewals.watch(session, kla("2026-12-29 09:00"))  # 3 days before the end
@@ -309,10 +320,10 @@ def test_daily_reminders_on_the_last_drop_and_two_hours_before(session):
 
 
 def test_no_reminders_once_renewed_or_for_long_lapsed_shops(session):
-    renewed = make_merchant(session, plan="monthly", at=START)
+    renewed = make_merchant(session, plan="monthly_bronze", at=START)
     renewed.drops_left = 5
-    pay(session, renewed, "monthly", kla("2026-12-20 10:00"))
-    lapsed = make_merchant(session, plan="monthly", at=START - timedelta(days=60))
+    pay(session, renewed, "monthly_bronze", kla("2026-12-20 10:00"))
+    lapsed = make_merchant(session, plan="monthly_bronze", at=START - timedelta(days=60))
     take_outbox(session)
     renewals.watch(session, kla("2026-12-21 10:00"))
     assert take_outbox(session) == []
@@ -320,7 +331,7 @@ def test_no_reminders_once_renewed_or_for_long_lapsed_shops(session):
 
 
 def test_the_ended_reminder_mentions_thank_you_drops_in_the_grace_period(session):
-    merchant = make_merchant(session, plan="monthly", at=START)
+    merchant = make_merchant(session, plan="monthly_bronze", at=START)
     merchant.drops_left = 20
     take_outbox(session)
     renewals.watch(session, END + timedelta(hours=1))
@@ -338,10 +349,11 @@ def test_the_pay_prompt_says_when_the_plan_starts_and_a_second_renewal_is_refuse
     from tests.test_bots import pick
 
     monkeypatch.setattr(payments, "automatic", lambda: True)
-    merchant = make_merchant(session, plan="monthly")  # from T0
+    merchant = make_merchant(session, plan="monthly_bronze")  # from T0
     merchant.drops_left = 12
-    assert "starts when your current Monthly ends" in bot_body(pick(session, merchant.phone, "plan:monthly"))
+    assert "starts when your current Monthly Bronze ends" in bot_body(
+        pick(session, merchant.phone, "plan:monthly_bronze"))
     assert "its 12 unused drops will expire" in bot_body(pick(session, merchant.phone, "plan:weekly_gold"))
-    request = plans.create_plan_request(session, merchant, "monthly", at=merchant.plan_starts + timedelta(days=2))
+    request = plans.create_plan_request(session, merchant, "monthly_bronze", at=merchant.plan_starts + timedelta(days=2))
     plans.approve_plan_request(session, request, "+256799999001", merchant.plan_starts + timedelta(days=2))
-    assert "You've already renewed" in bot_body(pick(session, merchant.phone, "plan:monthly"))
+    assert "You've already renewed" in bot_body(pick(session, merchant.phone, "plan:monthly"))  # an old button

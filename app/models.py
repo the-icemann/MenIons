@@ -134,7 +134,10 @@ PLAN_KEYS = (
     "weekly_bronze",
     "weekly_silver",
     "weekly_gold",
-    "monthly",
+    "monthly_bronze",
+    "monthly_silver",
+    "monthly_gold",
+    "bundle",
 )
 EXPECTED_DAILY_DROPS = ("1-2", "3-5", "6+")
 MEDIA_KINDS = ("pickup", "delivery")

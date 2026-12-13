@@ -10,6 +10,44 @@
   {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ m.status.lower() }}</span>{% endif %}
 </h1>
 
+{% if claimed %}
+<div class="panel" style="border-color: var(--warn); margin-bottom: 16px">
+  <h2 style="margin-top:0">Payment to confirm</h2>
+  <p>{{ m.owner_name }} says they sent <b>{{ claimed.amount_ugx | ugx }}</b> for <b>{{ claimed_plan.name }}</b>
+    with reference <code>{{ claimed.momo_reference }}</code> on {{ claimed.paid_claimed_at | when }}.
+    Check it arrived in the Men-Ions Mobile Money account before confirming.</p>
+  {% if owner %}
+  <div class="two">
+    <div>
+      {% if m.status == "PENDING" %}
+      <form method="post" action="/admin/payments/{{ claimed.id }}/confirm">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="approve_shop" value="yes">
+        <button class="btn primary" type="submit">Confirm payment and approve the shop</button>
+        <p class="small muted">A new shop: check its details and product photos below first. The plan starts now.</p>
+      </form>
+      <form method="post" action="/admin/payments/{{ claimed.id }}/confirm" style="margin-top:8px">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn" type="submit">Confirm payment only (review the shop later)</button>
+      </form>
+      {% else %}
+      <form method="post" action="/admin/payments/{{ claimed.id }}/confirm">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn primary" type="submit">Confirm payment and start the plan</button>
+        <p class="small muted">If their current plan is still running, a renewal of the same plan waits for it to end.</p>
+      </form>
+      {% endif %}
+    </div>
+    <form method="post" action="/admin/payments/{{ claimed.id }}/reject">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn danger" type="submit">Payment not received</button>
+      <p class="small muted">The shop is asked to check the payment and try again.</p>
+    </form>
+  </div>
+  {% else %}<p class="small muted" style="margin:0">You have view-only access. Only an owner can confirm a payment.</p>{% endif %}
+</div>
+{% endif %}
+
 {% if d.held %}
 <div class="panel" style="border-color: var(--warn); margin-bottom: 16px">
   <h2 style="margin-top:0">Review this shop</h2>

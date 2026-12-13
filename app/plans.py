@@ -31,27 +31,56 @@ class Plan:
     name: str
     price_ugx: int
     drops: int
-    period: str  # "day" | "week" | "month"
+    period: str  # "day" | "week" | "month" | "none" (the bundle: used until the drops run out)
+
+    @property
+    def expires(self) -> bool:
+        return self.period != "none"
+
+    @property
+    def monthly(self) -> bool:
+        return self.period == "month"
 
 
 CATALOGUE: dict[str, Plan] = {
     p.key: p
     for p in (
-        Plan("daily_bronze", "Daily Bronze", 5_000, 2, "day"),
-        Plan("daily_silver", "Daily Silver", 7_000, 3, "day"),
-        Plan("daily_gold", "Daily Gold", 9_000, 4, "day"),
-        Plan("weekly_bronze", "Weekly Bronze", 29_000, 15, "week"),
-        Plan("weekly_silver", "Weekly Silver", 32_000, 17, "week"),
-        Plan("weekly_gold", "Weekly Gold", 35_000, 20, "week"),
-        Plan("monthly", "Monthly", 91_000, 53, "month"),
+        # December 2026 prices. Each step down the list costs less per drop.
+        Plan("daily_bronze", "Daily Bronze", 7_000, 3, "day"),  # 2,333 a drop
+        Plan("daily_silver", "Daily Silver", 9_000, 5, "day"),  # 1,800
+        Plan("daily_gold", "Daily Gold", 11_000, 7, "day"),  # 1,571
+        Plan("weekly_bronze", "Weekly Bronze", 32_000, 22, "week"),  # 1,455
+        Plan("weekly_silver", "Weekly Silver", 35_000, 25, "week"),  # 1,400
+        Plan("weekly_gold", "Weekly Gold", 38_000, 28, "week"),  # 1,357
+        Plan("monthly_bronze", "Monthly Bronze", 94_000, 72, "month"),  # 1,306
+        Plan("monthly_silver", "Monthly Silver", 104_000, 82, "month"),  # 1,268
+        Plan("monthly_gold", "Monthly Gold", 114_000, 92, "month"),  # 1,239
+        Plan("bundle", "No-Expiry Bundle", 350_000, 300, "none"),  # 1,167, never expires
     )
 }
 assert tuple(CATALOGUE) == PLAN_KEYS, "plans.CATALOGUE and models.PLAN_KEYS must list the same plans"
 
 # One step above the stated volume, to steer merchants up. Change it here only.
-RECOMMENDED_PLAN = {"1-2": "weekly_bronze", "3-5": "weekly_gold", "6+": "monthly"}
+# Old plan keys still on buttons in merchants' chats (renewal reminders), and what they buy now.
+RENAMED = {"monthly": "monthly_bronze"}
 
-PRIORITY_RIDER_PLANS = frozenset({"weekly_gold", "monthly"})
+RECOMMENDED_PLAN = {"1-2": "weekly_bronze", "3-5": "weekly_gold", "6+": "monthly_gold"}
+
+PRIORITY_RIDER_PLANS = frozenset({"weekly_gold", "monthly_bronze", "monthly_silver", "monthly_gold", "bundle"})
+
+# The bundle's plan_ends: far enough away to mean "never", so every date check still works.
+NEVER = datetime(2999, 12, 31, tzinfo=UTC)
+
+
+def never_ends(ends: datetime | None) -> bool:
+    return ends is not None and ends >= NEVER
+
+
+def until(ends: datetime | None) -> str:
+    """'until Fri 18 Dec 14:00', or 'with no expiry' for the bundle."""
+    from app.bots.common import when  # bots import this module
+
+    return "with no expiry" if never_ends(ends) else f"until {when(ends)}"
 
 
 class PlanError(Exception):
@@ -67,6 +96,8 @@ def get_plan(plan_key: str) -> Plan:
 
 def plan_end(plan: Plan, at: datetime) -> datetime:
     """When a plan bought at `at` stops (exclusive)."""
+    if not plan.expires:
+        return NEVER
     local = at.astimezone(KAMPALA)
     if plan.period == "day":
         # A full 24 hours from purchase, not midnight: drops left unused in the evening can
@@ -84,15 +115,15 @@ def plan_end(plan: Plan, at: datetime) -> datetime:
 
 
 # --- Thank-you drops (the give-back) ---------------------------------------------------------
-# When a Monthly plan is renewed as Monthly (early, or within RENEWAL_GRACE of it ending), part
+# When a Monthly plan (any tier) is renewed as Monthly (any tier) (early, or within RENEWAL_GRACE of it ending), part
 # of the old month's unused drops come back free on the Tuesday, Thursday and Friday of the new
 # month's first week. Unused drops never carry over any other way, and thank-you drops never
 # roll over again.
 #
 # The amount: with U unused drops, R(U) = GIVEBACK_MAX * (1 - e^(-U / GIVEBACK_TAU)), rounded
 # down. It solves dR/dU = (GIVEBACK_MAX - R) / GIVEBACK_TAU, R(0) = 0: each extra unused drop earns
-# less than the one before, R(U) <= U always, and it never reaches GIVEBACK_MAX. Since U <= 53,
-# the most anyone gets is 18.
+# less than the one before, R(U) <= U always, and it never reaches GIVEBACK_MAX. U is capped at
+# the old plan's drops: the most anyone gets is 22 (Monthly Bronze), 23 (Silver) or 25 (Gold).
 #
 # The first 7 days of the new plan (Kampala calendar days, from the day it starts) always hold
 # exactly one of each BONUS_WEEKDAYS. The give-back opens on those days in order, front-loaded,
@@ -108,9 +139,10 @@ BONUS_WEEKDAYS = (1, 3, 4)  # Tuesday, Thursday, Friday (Monday = 0)
 RENEWAL_GRACE = timedelta(days=3)
 
 
-def thank_you_drops(unused: int) -> int:
-    """How many of last month's unused drops come back, free, on renewing Monthly."""
-    unused = max(0, min(int(unused), CATALOGUE["monthly"].drops))
+def thank_you_drops(unused: int, plan_key: str = "monthly_gold") -> int:
+    """How many of last month's unused drops come back, free, on renewing Monthly. plan_key is
+    the plan that ended: unused drops can't exceed what it held."""
+    unused = max(0, min(int(unused), CATALOGUE[plan_key].drops))
     return math.floor(GIVEBACK_MAX * (1 - math.exp(-unused / GIVEBACK_TAU)))
 
 
@@ -208,12 +240,12 @@ class PlanStart:
 
 
 def _renew_monthly(merchant: Merchant, new_plan: str) -> bool:
-    return merchant.plan == "monthly" and new_plan == "monthly"
+    return merchant.plan in CATALOGUE and get_plan(merchant.plan).monthly and get_plan(new_plan).monthly
 
 
 def _start(merchant: Merchant, plan_key: str, start: datetime, *, thank_you: bool) -> PlanStart:
     unused = merchant.drops_left or 0
-    bonus = thank_you_drops(unused) if thank_you and _renew_monthly(merchant, plan_key) else 0
+    bonus = thank_you_drops(unused, merchant.plan) if thank_you and _renew_monthly(merchant, plan_key) else 0
     activate_plan(merchant, plan_key, start)
     if bonus:
         merchant.bonus_drops_left = merchant.bonus_drops_given = bonus
@@ -247,11 +279,16 @@ def start_message(start: PlanStart) -> str:
     from app.bots.common import when  # bots import this module
 
     if start.queued:
+        if never_ends(start.starts):
+            return (
+                f"Your next *{start.plan.name}* ({start.plan.drops} drops) starts when you use up your current "
+                "drops. Nothing is lost."
+            )
         return (
             f"Your next *{start.plan.name}* plan ({start.plan.drops} drops) starts when the current one ends on "
             f"{when(start.starts)}, or sooner if you use up your current drops. Nothing is lost."
         )
-    text = f"Your *{start.plan.name}* plan is active: {start.plan.drops} drops until {when(start.ends)}."
+    text = f"Your *{start.plan.name}* plan is active: {start.plan.drops} drops {until(start.ends)}."
     if start.bonus:
         text += f"\n\n🎁 Thank you for renewing! {giveback_text(start.bonus, start.starts)}"
     return text

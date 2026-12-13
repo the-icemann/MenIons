@@ -162,7 +162,8 @@ def _plan_validity(merchant: Merchant, request: PlanRequest, plan: plans.Plan) -
     if merchant.queued_request_id == request.id:
         return {
             "valid_until": None,
-            "starts_note": f"when the current plan ends ({when(merchant.plan_ends)}) or its drops run out",
+            "starts_note": "when the current bundle's drops run out" if plans.never_ends(merchant.plan_ends)
+            else f"when the current plan ends ({when(merchant.plan_ends)}) or its drops run out",
         }
     start = request.starts_at or request.approved_at
     return {"valid_from": start, "valid_until": plans.plan_end(plan, start)}

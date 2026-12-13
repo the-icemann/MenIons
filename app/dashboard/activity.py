@@ -38,6 +38,8 @@ KINDS: dict[str, tuple[str, str, str]] = {
     "not_permitted": ("blocked: owners only", "bad", "actions"),
     "shop_approved": ("approved a shop", "ok", "actions"),
     "shop_turned_down": ("turned down a shop", "bad", "actions"),
+    "payment_confirmed": ("confirmed a payment", "ok", "actions"),
+    "payment_not_received": ("payment not received", "bad", "actions"),
     "rider_approved": ("approved a rider", "ok", "actions"),
     "rider_turned_down": ("turned down a rider", "bad", "actions"),
     "kapso_connected": ("connected Kapso inbox", "", "actions"),
