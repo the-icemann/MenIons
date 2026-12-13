@@ -14,6 +14,7 @@ from app.dashboard import auth, totp
 from app.db import get_session
 from app.main import app
 from app.models import (
+    AdminAlert,
     AdminEvent,
     AdminSession,
     AdminUser,
@@ -571,3 +572,20 @@ def test_staff_cannot_confirm_payments(web, session, monkeypatch):
     assert web.post(f"/admin/payments/{request.id}/confirm", data={"csrf": token}).status_code == 403
     session.refresh(request)
     assert request.status == "PAYMENT_CLAIMED"
+
+
+def test_overview_alerts_are_short_cards_with_repeats_folded(web, session):
+    signed_in(web, session)
+    now = utcnow()
+    for i in range(3):
+        session.add(AdminAlert(kind="message_not_sent", at=now - timedelta(minutes=i),
+                               data={"phone": "+256780448611", "reason": "outside_24h_window", "text": f"note {i}"}))  # fmt: skip
+    session.add(AdminAlert(kind="drop_code_locked", at=now, data={"order_code": "MNI-0042", "attempts": 3}))
+    session.add(AdminAlert(kind="something_new", at=now, data={"what": "x"}))
+    session.flush()
+    page = web.get("/admin").text
+    assert page.count('class="alert ') == 4  # + the sign-in alert to ADMIN_PHONES that couldn't be sent
+    assert "WhatsApp message not sent" in page and "×3" in page and "0780 448611" in page
+    assert "Show the 3 messages" in page and "note 2" in page
+    assert "Delivery code locked" in page and "order MNI-0042" in page
+    assert "Something new" in page

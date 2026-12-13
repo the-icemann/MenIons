@@ -24,7 +24,7 @@ from app.bots import admin as admin_bot
 from app.bots.common import local_phone, ugx
 from app.clock import KAMPALA, utcnow
 from app.config import get_settings
-from app.dashboard import activity, auth, data, totp
+from app.dashboard import activity, alerts, auth, data, totp
 from app.db import get_session
 from app.messaging import deliver, discard_outbox, take_outbox
 from app.models import AdminSession, AdminUser, AppSetting, Merchant, PlanRequest, Rider, RiderApplication
@@ -269,8 +269,9 @@ def overview(request: Request, session: Session = Depends(get_session)):
     signed = _page(session, request)
     now = utcnow()
     daily = data.daily_collected(session, now)
+    o = data.overview(session, now)
     return _render(request, "overview.html", {
-        "signed": signed, "nav": "overview", "o": data.overview(session, now),
+        "signed": signed, "nav": "overview", "o": o, "alerts": alerts.cards(o.alerts),
         "periods": data.money_periods(session, now), "daily": daily,
         "daily_max": max([v for _, v in daily] + [1]),
     })  # fmt: skip

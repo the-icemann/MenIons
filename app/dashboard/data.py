@@ -192,7 +192,7 @@ def overview(session: Session, now: datetime) -> Overview:
         ),
         alerts=list(
             session.execute(
-                select(AdminAlert).where(~AdminAlert.data.has_key("purged")).order_by(AdminAlert.id.desc()).limit(15)
+                select(AdminAlert).where(~AdminAlert.data.has_key("purged")).order_by(AdminAlert.id.desc()).limit(40)
             ).scalars()
         ),
     )

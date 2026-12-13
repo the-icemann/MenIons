@@ -43,24 +43,30 @@
   </div>
 </div>
 
-<h2>Recent alerts</h2>
-<div class="panel scroll">
-  {% if o.alerts %}
-  <table class="stack">
-    <thead><tr><th>When</th><th>What</th><th>Details</th></tr></thead>
-    <tbody>
-    {% for a in o.alerts %}
-      <tr>
-        <td class="small" style="white-space:nowrap">{{ a.at | when }}</td>
-        <td><span class="pill warn">{{ a.kind.replace('_', ' ') }}</span></td>
-        <td class="small">
-          {% if a.data.get('text') %}<div class="alert-text">{{ a.data['text'] }}</div>{% endif %}
-          <div class="muted">{% for k, v in a.data.items() if k != 'text' %}{{ k.replace('_', ' ') }}: {{ v if v is not string else v.replace('_', ' ') }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
-        </td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p class="muted" style="margin:0">Nothing needs attention.</p>{% endif %}
-</div>
+<h2>Recent alerts{% if alerts %} <span class="pill">{{ alerts | length }}</span>{% endif %}</h2>
+{% if alerts %}
+<ul class="alerts">
+  {% for a in alerts %}
+  <li class="alert {{ a.tone }}">
+    <span class="dot" aria-hidden="true"></span>
+    <div class="body">
+      <div class="top">
+        <span class="title">{{ a.title }}{% if a.count > 1 %} <span class="count">×{{ a.count }}</span>{% endif %}</span>
+        <time class="when" datetime="{{ a.at.isoformat() }}">{{ a.at | when }}</time>
+      </div>
+      {% if a.subject %}<div class="subject">{{ a.subject }}</div>{% endif %}
+      <p class="summary">{{ a.summary }}</p>
+      {% if a.details %}
+      <details>
+        <summary>{{ "Show the message" if a.details | length == 1 else "Show the " ~ (a.details | length) ~ " messages" }}</summary>
+        {% for t in a.details %}<blockquote>{{ t }}</blockquote>{% endfor %}
+      </details>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="panel"><p class="muted" style="margin:0">Nothing needs attention. 🎉</p></div>
+{% endif %}
 {% endblock %}
