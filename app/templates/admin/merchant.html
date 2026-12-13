@@ -211,7 +211,7 @@
     var el = document.getElementById("pin");
     if (!el || !window.L) return;
     var at = [parseFloat(el.dataset.lat), parseFloat(el.dataset.lng)];
-    var map = L.map(el).setView(at, 16);
+    var map = L.map(el, { dragging: !L.Browser.mobile, scrollWheelZoom: false, tap: !L.Browser.mobile }).setView(at, 16);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
     var label = document.createElement("span");
     label.textContent = el.dataset.name;  // the shop chose its name: never treat it as HTML
