@@ -59,7 +59,12 @@ def parse(raw: Any, received_at: datetime | None = None) -> list[InboundEvent]:
     if not isinstance(msg, dict):
         return [UnknownEvent(raw=raw, provider_message_id=None, received_at=at)]
 
-    direction = (msg.get("kapso") or {}).get("direction")
+    kapso = msg.get("kapso") or {}
+    direction = kapso.get("direction")
+    if kapso.get("origin") == "history_sync":
+        # Old chats copied in when a WhatsApp Business app number is connected (coexistence):
+        # stored, never answered, or the bot would reply to months-old messages.
+        return [UnknownEvent(raw=msg, provider_message_id=msg.get("id"), received_at=at, reason="history_sync")]
     try:
         if direction == "inbound":
             return [_inbound(msg, raw.get("conversation") or {}, at)]

@@ -135,7 +135,10 @@ def dispatch(session: Session, event: InboundEvent) -> None:
         handle_status(session, event)
         return
     if isinstance(event, UnknownEvent):
-        log.warning("unrecognised webhook item stored, not handled (id=%s)", event.provider_message_id)
+        if event.reason:
+            log.info("webhook item stored, deliberately not answered (%s)", event.reason)
+        else:
+            log.warning("unrecognised webhook item stored, not handled (id=%s)", event.provider_message_id)
         return
 
     phone = event.phone  # type: ignore[attr-defined]  # every other event carries a phone
