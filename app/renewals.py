@@ -7,8 +7,9 @@ Every 30 seconds (app/worker.py), for each active merchant:
     about to end, and one when it has ended. None while a renewal is already waiting.
 
 Thresholds (REMINDERS): Daily on the last drop / 2 hours before the end; Weekly at 3 drops /
-1 day before; Monthly at 10 drops / 3 days before. The reminders are courtesy messages: outside
-WhatsApp's 24-hour window they need WHATSAPP_UPDATE_TEMPLATE, else they're skipped quietly.
+1 day before; Monthly at 10 drops / 3 days before; the No-Expiry Bundle at 20 drops (it never
+ends). The reminders are courtesy messages: outside WhatsApp's 24-hour window they need
+WHATSAPP_UPDATE_TEMPLATE, else they're skipped quietly.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ REMINDERS: dict[str, tuple[int, timedelta]] = {
     "day": (1, timedelta(hours=2)),
     "week": (3, timedelta(days=1)),
     "month": (10, timedelta(days=3)),
+    "none": (20, timedelta(0)),  # the bundle never ends: only the low-drops reminder
 }
 # Thank-you drop reminders go out from this hour (Kampala) on each bonus day.
 BONUS_MORNING_HOUR = 7
@@ -53,6 +55,8 @@ def _renew_buttons(plan: plans.Plan) -> list[tuple[str, str]]:
 
 
 def _renew_note(plan: plans.Plan) -> str:
+    if not plan.expires:
+        return f"\n\nBuy your next {plan.name} now and it starts the moment these run out, so you never miss a booking."
     return (
         f"\n\nRenew now and your next {plan.name} starts when this one ends (or when you run out of drops), "
         "so you don't lose anything."
@@ -70,7 +74,7 @@ def remind(session: Session, merchant: Merchant, now: datetime) -> None:
                 f"You've used all {plan.drops} drops on your *{plan.name}* plan."
                 if left == 0
                 else f"Only *{left} drop{'s' if left != 1 else ''}* left on your *{plan.name}* plan "
-                f"(until {when(merchant.plan_ends)})."
+                f"({plans.until(merchant.plan_ends)})."
             )
             note = "\n\nRenew now to keep booking." if left == 0 else _renew_note(plan)
             phone.buttons(merchant.phone, f"⏳ {head}{note}", _renew_buttons(plan), optional=True)
@@ -85,7 +89,7 @@ def remind(session: Session, merchant: Merchant, now: datetime) -> None:
         return
     if now - merchant.plan_ends <= ENDED_NOTICE_WITHIN and _first_time(session, merchant, "ended", now):
         text = f"Your *{plan.name}* plan ended on {when(merchant.plan_ends)}. Renew to keep booking deliveries."
-        bonus = plans.thank_you_drops(left) if plan.key == "monthly" else 0
+        bonus = plans.thank_you_drops(left, plan.key) if plan.monthly else 0
         if bonus and now <= merchant.plan_ends + plans.RENEWAL_GRACE:
             text += (
                 f"\n\n🎁 Renew Monthly by {when(merchant.plan_ends + plans.RENEWAL_GRACE)} and {bonus} of your unused "

@@ -3,6 +3,29 @@
 {% block content %}
 <h1>Approvals</h1>
 
+<h2>Payments to confirm ({{ payments | length }})</h2>
+<p class="small muted" style="margin-top:-6px">Mobile Money sent by hand. Check the reference arrived in the Men-Ions account before confirming.</p>
+<div class="panel scroll">
+  {% if payments %}
+  <table>
+    <thead><tr><th>Shop</th><th>Plan</th><th class="num">Amount</th><th>Reference</th><th>Said they paid</th><th></th></tr></thead>
+    <tbody>
+    {% for r, m in payments %}
+      <tr>
+        <td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a>
+          <div class="small muted">{{ m.phone | phone }}{% if m.status == "PENDING" %} · <span class="pill warn">new shop</span>{% endif %}</div></td>
+        <td>{{ r.plan.replace('_', ' ').title() }}</td>
+        <td class="num">{{ r.amount_ugx | ugx }}</td>
+        <td><code>{{ r.momo_reference }}</code></td>
+        <td class="small">{{ r.paid_claimed_at | when }}</td>
+        <td><a class="btn primary small" href="/admin/merchants/{{ m.id }}">Check</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No payments waiting.</p>{% endif %}
+</div>
+
 <h2>Shops that paid and wait for review ({{ shops | length }})</h2>
 <div class="panel scroll">
   {% if shops %}

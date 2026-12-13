@@ -158,7 +158,7 @@ def test_from_first_hello_to_delivered(session):
     assert "we're checking" in body(say(session, shop, "hi"), shop)  # no plan list while held
 
     out = review(session, merchant)
-    assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 20
+    assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 28
     assert "approved" in body(out, shop) and "Weekly Gold" in body(out, shop) and "m:book" in rows(out, shop)
 
     # A rider joins and goes on shift
@@ -181,7 +181,7 @@ def test_from_first_hello_to_delivered(session):
     out = say(session, shop, "2 dresses in a black bag")
     assert "notes" in body(out) and "cash" not in body(out).lower()  # we only deliver; no money step
     out = tap(session, shop, "notes:none")
-    assert "1 of your 20 drops" in body(out) and "UGX" not in body(out)
+    assert "1 of your 28 drops" in body(out) and "UGX" not in body(out)
     out = tap(session, shop, "book:yes")
     order = session.execute(select(Order).where(Order.merchant_id == merchant.id)).scalar_one()
     assert (order.status, order.cod_ugx, order.customer_phone) == (S.BOOKED, 0, customer)
@@ -224,11 +224,11 @@ def test_from_first_hello_to_delivered(session):
 def test_cancel_before_pickup_returns_the_drop(session):
     merchant = make_merchant(session)
     order = book(session, merchant)
-    assert merchant.drops_left == 19
+    assert merchant.drops_left == 27
     out = tap(session, merchant.phone, f"cx:{order.id}")
     assert (f"cxy:{order.id}", "Yes, cancel it") in buttons(out, merchant.phone)
     out = tap(session, merchant.phone, f"cxy:{order.id}")
-    assert order.status == S.CANCELLED and merchant.drops_left == 20
+    assert order.status == S.CANCELLED and merchant.drops_left == 28
     assert "back on your plan" in body(out, merchant.phone)
 
 
@@ -313,7 +313,7 @@ def test_approval_opens_the_menu(session):
     request = plans.create_plan_request(session, merchant, "weekly_gold", at=T0)
     out = say(session, ADMIN, f"/approve {request.momo_reference} FDN-1 VC-1")
     assert "m:book" in rows(out, merchant.phone)
-    assert "Payment received" in body(out, merchant.phone) and "20 drops left" in str(
+    assert "Payment received" in body(out, merchant.phone) and "28 drops left" in str(
         to(out, merchant.phone)[-1].sections
     )
 
@@ -482,3 +482,31 @@ def test_photo_names_cannot_leave_the_media_folder(monkeypatch, tmp_path, fake_p
     fake_provider.media["m1"] = b"jpeg"
     saved = messaging.save_media("m1", "MNI-0001-pickup-../../etc/x")
     assert saved.startswith(str(tmp_path)) and "/" not in saved.removeprefix(str(tmp_path) + "/")
+
+
+def test_a_merchant_cannot_approve_their_own_payment(session):
+    """Admin commands work only from ADMIN_PHONES. A shop typing /approve (or any admin command)
+    is answered by the merchant bot and nothing changes."""
+    shop = phone()
+    merchant = make_merchant(session, plan=None, phone=shop)
+    request = plans.create_plan_request(session, merchant, "weekly_gold", _at())
+    plans.claim_payment(session, request)
+    for attempt in (f"/approve {request.momo_reference}", f"/approve {request.momo_reference} FDN-1 VC-1",
+                    "/pending", f"/reject {request.momo_reference}"):  # fmt: skip
+        out = say(session, shop, attempt)
+        assert not body(out, ADMIN)  # the admins aren't even pinged
+    session.refresh(request)
+    session.refresh(merchant)
+    assert request.status == PlanRequestStatus.PAYMENT_CLAIMED and request.approved_by is None
+    assert merchant.plan is None
+
+
+def test_a_pending_shop_cannot_approve_itself(session):
+    shop = phone()
+    merchant = make_merchant(session, plan=None, status=MerchantStatus.PENDING, phone=shop)
+    request = plans.create_plan_request(session, merchant, "daily_gold", _at())
+    plans.claim_payment(session, request)
+    say(session, shop, f"/approve {request.momo_reference}")
+    session.refresh(request)
+    session.refresh(merchant)
+    assert request.status == PlanRequestStatus.PAYMENT_CLAIMED and merchant.status == MerchantStatus.PENDING

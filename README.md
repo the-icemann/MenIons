@@ -66,9 +66,28 @@ EFRIS: an admin issues it on URA's portal and sends /fdn REF FDN CODE   (EFRIS_P
   doesn't add up between pawaPay, plans, EFRIS and receipts. `/reconcile` runs it on demand.
 - `PAYMENTS_PROVIDER=manual` keeps the old flow (send by hand, `/approve REF`). `/approve REF FDN CODE`
   still records the FDN at once if it's already issued.
+- Hand payments can also be confirmed on the dashboard (owners only): **Approvals → Payments to
+  confirm**, then on the shop's page **Confirm payment** (a new shop can be approved in the same
+  click, after checking its photos) or **Payment not received**. Same effect as `/approve` and
+  `/reject`; it appears in Activity.
 - The pawaPay sandbox needs no real money: sign up at https://dashboard.sandbox.pawapay.io, set
   `PAYMENTS_PROVIDER=pawapay` and `PAWAPAY_API_TOKEN`, and point the deposit and refund callback URLs
   at `<PUBLIC_BASE_URL>/webhooks/pawapay?k=<PAWAPAY_CALLBACK_TOKEN>`.
+
+## Plans (December 2026)
+
+| Plan | Price (UGX) | Drops | Lasts | UGX a drop |
+| --- | --- | --- | --- | --- |
+| Daily Bronze / Silver / Gold | 7,000 / 9,000 / 11,000 | 3 / 5 / 7 | 24 hours | 2,333 / 1,800 / 1,571 |
+| Weekly Bronze / Silver / Gold | 32,000 / 35,000 / 38,000 | 22 / 25 / 28 | 7 days | 1,455 / 1,400 / 1,357 |
+| Monthly Bronze / Silver / Gold | 94,000 / 104,000 / 114,000 | 72 / 82 / 92 | 1 month | 1,306 / 1,268 / 1,239 |
+| No-Expiry Bundle | 350,000 | 300 | until the drops run out | 1,167 |
+
+Change them in `app/plans.py` (`CATALOGUE`); a test checks each step down is cheaper per drop. The
+bundle's `plan_ends` is 31 Dec 2999 (`plans.NEVER`), shown everywhere as "no expiry". Shops on the
+old single Monthly plan became Monthly Bronze (migration 0007). Recommended plan: Weekly Bronze for
+1-2 deliveries a day, Weekly Gold for 3-5, Monthly Gold for 6+. Priority riders: Weekly Gold, every
+Monthly tier and the bundle. The WhatsApp plan list holds 10 rows at most, and all 10 are used.
 
 ## Plan renewals and thank-you drops
 
@@ -77,10 +96,11 @@ EFRIS: an admin issues it on URA's portal and sends /fdn REF FDN CODE   (EFRIS_P
   never carry over. Switching to another plan starts it at once; the merchant is warned first that
   the old plan's unused drops expire. Only one renewal can wait at a time. A refunded renewal that
   hasn't started is simply dropped. Its receipt runs from when it starts.
-- **Thank-you drops (the give-back).** Renewing Monthly as Monthly (early, or within 3 days of it
+- **Thank-you drops (the give-back).** Renewing any Monthly tier as any Monthly tier (early, or within 3 days of it
   ending) gives back part of last month's unused drops U: `R(U) = 32 × (1 − e^(−U/60))`, rounded down
-  (`plans.thank_you_drops`). Each extra unused drop earns less, R never exceeds U, and the most anyone
-  gets is 18 (for 53 unused). They're usable only on the **Tuesday, Thursday and Friday of the new
+  (`plans.thank_you_drops`). Each extra unused drop earns less, R never exceeds U, and U is capped at
+  the old plan's drops: the most anyone gets is 22 (Bronze), 23 (Silver) or 25 (Gold). The bundle never
+  ends, so it has none. They're usable only on the **Tuesday, Thursday and Friday of the new
   month's first week** (the first 7 Kampala days always hold one of each), opened in date order,
   front-loaded, at most 11 a day (e.g. 7 back: 3, 2, 2). Ones not used carry to the next of those days,
   and they're used before the paid drops. They expire after the last of the three and never roll over
@@ -88,11 +108,11 @@ EFRIS: an admin issues it on URA's portal and sends /fdn REF FDN CODE   (EFRIS_P
   they can use today (with what carried over) and the next bonus day, or that today is the last.
   Tune with `GIVEBACK_MAX`, `GIVEBACK_TAU`, `GIVEBACK_DAILY_CAP`, `BONUS_WEEKDAYS`.
 
-  | Unused | 2 | 10 | 20 | 30 | 53 |
-  | --- | --- | --- | --- | --- | --- |
-  | Given back | 1 | 4 | 9 | 12 | 18 |
+  | Unused | 2 | 10 | 20 | 30 | 53 | 72 | 92 |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Given back | 1 | 4 | 9 | 12 | 18 | 22 | 25 |
 - **Reminders** (`app/renewals.py`, from the worker), each once per plan period, with a *Renew now*
-  button: drops running low (Daily: last drop, Weekly: 3, Monthly: 10), the plan ending soon (2 hours,
+  button: drops running low (Daily: last drop, Weekly: 3, Monthly: 10, Bundle: 20), the plan ending soon (2 hours,
   1 day, 3 days before) and the plan having ended (only within 7 days). None once a renewal is waiting.
   Outside the 24-hour window they need `WHATSAPP_UPDATE_TEMPLATE`.
 
@@ -130,7 +150,7 @@ rider's first message in their slot → shift starts (late minutes recorded), GP
   they delivered, until the last 30 minutes of their shift; then they're told to bring the bike back.
   A delivery finished after the shift ended tells them the time the bike is due back.
 - **Offers** go only to riders on shift who may take work: checked in (strict mode), and not in the
-  last 30 minutes of a rostered shift. A Gold/Monthly merchant's priority riders come first when
+  last 30 minutes of a rostered shift. A Weekly Gold, Monthly or bundle merchant's priority riders come first when
   they're on shift (with the rotation, often they aren't).
 - **The worker watches** every 30 s: a reminder 30 min before a rostered shift, a last call to the
   rider 30 min before the collection deadline, a no-show alert to admins at the deadline, a check-in

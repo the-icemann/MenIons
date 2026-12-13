@@ -380,18 +380,23 @@ def issue_plan_purchase(
     to start has no dates yet (valid_until None): it says when it will start instead."""
     if valid_until is not None and valid_from is None:
         valid_from = request.approved_at
+    from app.plans import never_ends
+
+    if valid_from is not None and never_ends(valid_until):
+        validity = [["Plan valid from", format_kampala(valid_from)],
+                    ["Plan valid until", "no expiry: until all drops are used"]]  # fmt: skip
+    elif valid_from is not None and valid_until is not None:
+        validity = [["Plan valid from", format_kampala(valid_from)], ["Plan valid until", format_kampala(valid_until)]]
+    else:
+        validity = [["Plan starts", starts_note or "when the current plan ends or its drops run out"],
+                    ["Plan runs", "for its full period from that start"]]  # fmt: skip
     lines = [
         ["Plan", plan_name],
         ["Drops", str(drops)],
         ["Paid", format_kampala(request.approved_at)],
         ["Paid with", paid_with],
         ["Payment reference", request.momo_reference],
-        *(
-            [["Plan valid from", format_kampala(valid_from)], ["Plan valid until", format_kampala(valid_until)]]
-            if valid_from is not None and valid_until is not None
-            else [["Plan starts", starts_note or "when the current plan ends or its drops run out"],
-                  ["Plan runs", "for its full period from that start"]]
-        ),
+        *validity,
     ]
     if merchant.tin:
         lines.append(["Buyer TIN", merchant.tin])

@@ -132,12 +132,34 @@ def paid_with(session: Session, request: PlanRequest) -> str:
 @dataclass
 class Overview:
     awaiting_shops: int
+    awaiting_payments: int
     awaiting_riders: int
     active_shops: int
     riders_on_shift: int
     open_orders: int
     delivered_today: int
     alerts: list[AdminAlert] = field(default_factory=list)
+
+
+def payments_to_confirm(session: Session) -> list[tuple[PlanRequest, Merchant]]:
+    """Hand payments a merchant says they sent, waiting for an admin to check the money arrived."""
+    return list(
+        session.execute(
+            select(PlanRequest, Merchant)
+            .join(Merchant, Merchant.id == PlanRequest.merchant_id)
+            .where(PlanRequest.status == PlanRequestStatus.PAYMENT_CLAIMED)
+            .order_by(PlanRequest.paid_claimed_at, PlanRequest.id)
+        ).all()
+    )
+
+
+def claimed_request(session: Session, merchant: Merchant) -> PlanRequest | None:
+    return session.execute(
+        select(PlanRequest)
+        .where(PlanRequest.merchant_id == merchant.id, PlanRequest.status == PlanRequestStatus.PAYMENT_CLAIMED)
+        .order_by(PlanRequest.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
 
 
 def overview(session: Session, now: datetime) -> Overview:
@@ -148,6 +170,9 @@ def overview(session: Session, now: datetime) -> Overview:
             select(func.count(Merchant.id)).where(
                 Merchant.status == MerchantStatus.PENDING, Merchant.held_request_id.is_not(None)
             )
+        ),
+        awaiting_payments=count(
+            select(func.count(PlanRequest.id)).where(PlanRequest.status == PlanRequestStatus.PAYMENT_CLAIMED)
         ),
         awaiting_riders=count(
             select(func.count(RiderApplication.id)).where(RiderApplication.status == ApplicationStatus.SUBMITTED)

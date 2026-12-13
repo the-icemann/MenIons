@@ -159,7 +159,7 @@ def test_approving_a_shop_from_the_dashboard(web, session):
     done = web.post(f"/admin/merchants/{merchant.id}/approve", data={"csrf": csrf(page.text)})
     assert "Approved" in done.text
     session.refresh(merchant)
-    assert merchant.status == MerchantStatus.ACTIVE and merchant.reviewed_by == EMAIL and merchant.drops_left == 20
+    assert merchant.status == MerchantStatus.ACTIVE and merchant.reviewed_by == EMAIL and merchant.drops_left == 28
 
 
 def test_turning_down_a_hand_paid_shop_needs_the_money_sent_back_first(web, session):
@@ -204,7 +204,7 @@ def test_pages_show_riders_money_and_the_map(web, session):
     request = plans.create_plan_request(session, merchant, "weekly_gold", now)
     plans.approve_plan_request(session, request, "+256799999001", now)
     session.add(Deposit(deposit_id="d" * 36, plan_request_id=request.id, payer_phone=merchant.phone,
-                        provider="MTN_MOMO_UGA", amount_ugx=35_000, status="FAILED", created_at=now, updated_at=now))
+                        provider="MTN_MOMO_UGA", amount_ugx=38_000, status="FAILED", created_at=now, updated_at=now))
     session.flush()
 
     assert "Musa K" in web.get("/admin/riders").text
@@ -215,7 +215,7 @@ def test_pages_show_riders_money_and_the_map(web, session):
     assert any(s["id"] == merchant.id for s in live["shops"])
 
     overview = web.get("/admin").text
-    assert "UGX 35,000" in overview
+    assert "UGX 38,000" in overview
     payments = web.get("/admin/payments").text
     assert "By hand" in payments and "failed" in payments
     assert merchant.shop_name in web.get(f"/admin/merchants/{merchant.id}").text
@@ -249,7 +249,8 @@ def _admin_routes():
         for method in sorted(route.methods - {"HEAD"}):
             if (method, route.path) not in SIGN_IN_ROUTES:
                 yield method, route.path.replace("{merchant_id}", "1").replace("{rider_id}", "1").replace(
-                    "{app_id}", "1").replace("{index}", "0").replace("{kind}", "permit").replace("{action}", "approve")
+                    "{app_id}", "1").replace("{index}", "0").replace("{kind}", "permit").replace("{action}", "approve").replace(
+                    "{request_id}", "1")
 
 
 def test_the_route_list_is_complete():
@@ -489,3 +490,84 @@ def test_a_lock_out_is_reported(web, session, templated):
     for _ in range(auth.MAX_FAILED_CODES):
         web.post("/admin/2fa", data={"code": "000000", "csrf": token}, follow_redirects=False)
     assert any(f"{EMAIL} was locked out" in t for t in _texts())
+
+
+# --- Confirming hand payments on the dashboard (the twin of /approve and /reject) ---
+
+
+def _claimed(session, merchant, plan="weekly_gold"):
+    request = plans.create_plan_request(session, merchant, plan, utcnow())
+    plans.claim_payment(session, request)
+    return request
+
+
+def test_a_new_shops_payment_can_be_confirmed_and_the_shop_approved_in_one_step(web, session, templated):
+    signed_in(web, session)
+    merchant = make_merchant(session, plan=None, status=MerchantStatus.PENDING)
+    request = _claimed(session, merchant)
+    approvals = web.get("/admin/approvals").text
+    assert "Payments to confirm (1)" in approvals and request.momo_reference in approvals
+    page = web.get(f"/admin/merchants/{merchant.id}").text
+    assert "Payment to confirm" in page and "Confirm payment and approve the shop" in page
+
+    done = web.post(f"/admin/payments/{request.id}/confirm", data={"csrf": csrf(page), "approve_shop": "yes"})
+    assert "shop approved" in done.text
+    session.refresh(merchant)
+    session.refresh(request)
+    assert request.status == "APPROVED" and request.approved_by == EMAIL
+    assert merchant.status == MerchantStatus.ACTIVE and merchant.drops_left == 28
+    assert any(e.kind == "payment_confirmed" for e in session.execute(select(AdminEvent)).scalars())
+    assert any("is approved" in t for t in _texts())
+    assert "Payments to confirm (0)" in web.get("/admin/approvals").text
+    again = web.post(f"/admin/payments/{request.id}/confirm", data={"csrf": csrf(page)})
+    assert "already confirmed" in again.text
+
+
+def test_confirming_only_the_payment_leaves_a_new_shop_for_review(web, session):
+    signed_in(web, session)
+    merchant = make_merchant(session, plan=None, status=MerchantStatus.PENDING)
+    request = _claimed(session, merchant)
+    token = csrf(web.get(f"/admin/merchants/{merchant.id}").text)
+    done = web.post(f"/admin/payments/{request.id}/confirm", data={"csrf": token})
+    assert "Review the shop" in done.text
+    session.refresh(merchant)
+    assert merchant.status == MerchantStatus.PENDING and merchant.held_request_id == request.id
+    assert "Shops that paid and wait for review (1)" in web.get("/admin/approvals").text
+
+
+def test_an_active_shops_renewal_starts_when_confirmed(web, session):
+    signed_in(web, session)
+    merchant = make_merchant(session, plan=None)
+    request = _claimed(session, merchant, "daily_gold")
+    page = web.get(f"/admin/merchants/{merchant.id}").text
+    assert "Confirm payment and start the plan" in page
+    done = web.post(f"/admin/payments/{request.id}/confirm", data={"csrf": csrf(page)})
+    assert "Daily Gold started" in done.text
+    session.refresh(merchant)
+    assert merchant.plan == "daily_gold" and merchant.drops_left == 7
+
+
+def test_a_payment_that_never_arrived(web, session, templated):
+    signed_in(web, session)
+    merchant = make_merchant(session, plan=None)
+    request = _claimed(session, merchant)
+    token = csrf(web.get(f"/admin/merchants/{merchant.id}").text)
+    done = web.post(f"/admin/payments/{request.id}/reject", data={"csrf": token})
+    assert "not received" in done.text
+    session.refresh(request)
+    assert request.status == "REJECTED" and merchant.plan is None
+    assert any("couldn't find your payment" in t for t in _texts())
+
+
+def test_staff_cannot_confirm_payments(web, session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "admin_emails", STAFF)
+    monkeypatch.setattr(get_settings(), "owner_emails", EMAIL)
+    monkeypatch.setattr(auth, "google_email", lambda code: STAFF)
+    signed_in(web, session)
+    merchant = make_merchant(session, plan=None, status=MerchantStatus.PENDING)
+    request = _claimed(session, merchant)
+    assert "Only an owner can confirm a payment" in web.get(f"/admin/merchants/{merchant.id}").text
+    token = session.execute(select(AdminSession)).scalar_one().csrf_token
+    assert web.post(f"/admin/payments/{request.id}/confirm", data={"csrf": token}).status_code == 403
+    session.refresh(request)
+    assert request.status == "PAYMENT_CLAIMED"

@@ -19,7 +19,7 @@ def all_receipts(session):
 
 def issue_mixed(session, count):
     """Issue at least `count` receipts of every kind the system produces."""
-    merchant, rider = make_merchant(session, plan="monthly"), make_rider(session)
+    merchant, rider = make_merchant(session, plan="monthly_bronze"), make_rider(session)
     i = 0
     while session.scalar(select(func.count()).select_from(Receipt)) < count:
         at = T0 + timedelta(minutes=i)

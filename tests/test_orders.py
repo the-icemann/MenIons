@@ -200,7 +200,7 @@ def test_booking_is_refused(session, setup, reason):
 
 def test_booking_is_refused_with_zero_drops(session):
     merchant = make_merchant(session, plan="daily_bronze")
-    book(session, merchant), book(session, merchant)
+    book(session, merchant), book(session, merchant), book(session, merchant)
     assert merchant.drops_left == 0
     with pytest.raises(TransitionConditionFailed) as info:
         book(session, merchant)
@@ -215,7 +215,7 @@ def test_booking_rejects_bad_money_and_bad_phones(session):
             book(session, merchant, cod_ugx=bad)
     with pytest.raises(ValueError):
         book(session, merchant, customer_phone="12345")
-    assert merchant.drops_left == 20
+    assert merchant.drops_left == 28
 
 
 # --- Drop accounting ---------------------------------------------------------------------
@@ -224,30 +224,30 @@ def test_booking_rejects_bad_money_and_bad_phones(session):
 def test_booking_uses_one_drop_and_cancel_before_pickup_returns_it(session):
     merchant, rider = make_merchant(session), make_rider(session)
     order = book(session, merchant)
-    assert (merchant.drops_left, order.drop_used) == (19, True)
+    assert (merchant.drops_left, order.drop_used) == (27, True)
     advance(session, order, rider, S.ASSIGNED)
     transition(session, order, S.CANCELLED, "merchant", merchant.id, at=T0)
-    assert (merchant.drops_left, order.drop_used) == (20, False)
+    assert (merchant.drops_left, order.drop_used) == (28, False)
     assert events(session, order)[-1].data["drop_returned"] is True
 
 
 def test_failed_keeps_the_drop_and_reschedule_is_free(session):
     merchant, rider = make_merchant(session), make_rider(session)
     order = advance(session, book(session, merchant), rider, S.FAILED)
-    assert (merchant.drops_left, order.drop_used) == (19, True)
+    assert (merchant.drops_left, order.drop_used) == (27, True)
     transition(session, order, S.READY, "admin", "admin-1")
     advance(session, order, rider, S.DELIVERED)
-    assert (merchant.drops_left, order.drop_used) == (19, True)
+    assert (merchant.drops_left, order.drop_used) == (27, True)
 
 
 def test_no_double_use_or_double_return(session):
     merchant = make_merchant(session)
     order = book(session, merchant)
     assert plans.use_drop(merchant, order) is False
-    assert merchant.drops_left == 19
+    assert merchant.drops_left == 27
     assert plans.return_drop(merchant, order, T0) is True
     assert plans.return_drop(merchant, order, T0) is False
-    assert merchant.drops_left == 20
+    assert merchant.drops_left == 28
 
 
 def test_a_drop_is_not_returned_to_a_different_or_ended_plan(session):
@@ -255,12 +255,12 @@ def test_a_drop_is_not_returned_to_a_different_or_ended_plan(session):
     order = book(session, merchant)
     plans.activate_plan(merchant, "weekly_gold", T0 + timedelta(hours=1))  # bought a new plan since
     transition(session, order, S.CANCELLED, "merchant", merchant.id, at=T0 + timedelta(hours=2))
-    assert (merchant.drops_left, order.drop_used) == (20, False)
+    assert (merchant.drops_left, order.drop_used) == (28, False)
 
     expiring = make_merchant(session, plan="daily_bronze")
     late = book(session, expiring)
     transition(session, late, S.CANCELLED, "admin", "admin-1", at=T0 + timedelta(days=2))
-    assert expiring.drops_left == 1
+    assert expiring.drops_left == 2
 
 
 # --- Drop code ---------------------------------------------------------------------------

@@ -241,13 +241,14 @@ def _confirm_details(out, phone: str, c: dict) -> None:
 
 def show_plans(session: Session, conversation: Conversation, merchant: Merchant) -> None:
     recommended = plans.recommend_plan(merchant.expected_daily_drops) if merchant.expected_daily_drops else None
-    period = {"day": "24 hours", "week": "7 days", "month": "1 month"}
+    period = {"day": "24 hours", "week": "7 days", "month": "1 month", "none": "never expires"}
     sections = []
     for title, keys in (
         ("Daily", ["daily_bronze", "daily_silver", "daily_gold"]),
         ("Weekly", ["weekly_bronze", "weekly_silver", "weekly_gold"]),
-        ("Monthly", ["monthly"]),
-    ):
+        ("Monthly", ["monthly_bronze", "monthly_silver", "monthly_gold"]),
+        ("Bundle", ["bundle"]),
+    ):  # 10 rows: WhatsApp's limit for one list
         rows = []
         for key in keys:
             plan = plans.CATALOGUE[key]
@@ -285,6 +286,8 @@ def _start_note(merchant: Merchant, plan_key: str, at: datetime) -> str:
         return "your plan starts straight away."
     current = plans.get_plan(merchant.plan)
     if merchant.plan == plan_key:
+        if plans.never_ends(merchant.plan_ends):
+            return f"it starts when you use up your current {left} drops. Nothing is lost."
         return (
             f"it starts when your current {current.name} ends on {when(merchant.plan_ends)}, or sooner if you use "
             f"up your {left} drops. Nothing is lost."
@@ -385,14 +388,16 @@ def handle_plan_step(session: Session, event: InboundEvent, conversation: Conver
         if key == "change":
             show_plans(session, conversation, merchant)
             return True
+        key = plans.RENAMED.get(key, key)  # a button sent before the plans changed
         if key not in plans.CATALOGUE:
             return False
         if merchant.queued_request_id is not None:
             queued = session.get(PlanRequest, merchant.queued_request_id)
             out.buttons(
                 phone,
-                f"You've already renewed: your next *{plans.get_plan(queued.plan).name}* starts when the current plan "
-                f"ends on {when(merchant.plan_ends)}, or sooner if you use up your drops.",
+                f"You've already renewed: your next *{plans.get_plan(queued.plan).name}* starts "
+                + ("when you use up your current drops." if plans.never_ends(merchant.plan_ends) else
+                   f"when the current plan ends on {when(merchant.plan_ends)}, or sooner if you use up your drops."),
                 [("m:menu", "Menu")],
             )
             return True
@@ -815,7 +820,7 @@ def _plan_status(session: Session, conversation: Conversation, merchant: Merchan
     else:
         plan = plans.get_plan(merchant.plan)
         if merchant.plan_ends and merchant.plan_ends > now:
-            text = f"*{plan.name}*: {merchant.drops_left} of {plan.drops} drops left, until {when(merchant.plan_ends)}."
+            text = f"*{plan.name}*: {merchant.drops_left} of {plan.drops} drops left, {plans.until(merchant.plan_ends)}."
         else:
             text = f"Your *{plan.name}* plan ended on {when(merchant.plan_ends)}."
         if merchant.bonus_drops_left and merchant.bonus_drops_until and now < merchant.bonus_drops_until:

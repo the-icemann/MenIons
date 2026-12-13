@@ -171,29 +171,34 @@ def cmd_approve(session, admin, args, event):
         raise CommandError(str(exc)) from None
     if approval is None:
         return f"{request.momo_reference} was already approved."
+    return announce_payment_approval(session, approval, event.received_at)
+
+
+def announce_payment_approval(session, approval: plans.Approval, at, *, review_link: bool = True) -> str:
+    """After a hand payment is approved (on WhatsApp or the dashboard): tell the merchant,
+    open their menu or say the shop is being reviewed, ask for the EFRIS FDN. Returns the
+    summary for the admin."""
+    request = approval.request
     merchant = session.get(Merchant, request.merchant_id)
     plan = plans.get_plan(request.plan)
     follows = "" if approval.receipt else "\n\nYour receipt with URA's EFRIS number follows shortly."
     if approval.receipt:
         effects.send_receipts(session, [approval.receipt], plan.name)
+    efris = "" if approval.receipt else f"\nEFRIS still owed (within 24 hours): /fdn {request.momo_reference} <FDN> <code>"
+    if not approval.receipt:
+        billing.ask_admins_for_fdn(session, approval.fiscal)
     if approval.held:
         billing.tell_held_merchant(session, merchant, "🎉 Payment received!")
-        efris = "" if approval.receipt else f"\nEFRIS still owed (within 24 hours): /fdn {request.momo_reference} <FDN> <code>"
-        if not approval.receipt:
-            billing.ask_admins_for_fdn(session, approval.fiscal)
+        where = f": {billing.review_link(merchant)}" if review_link else "."
         return (
             f"✅ Payment {request.momo_reference} recorded. {merchant.shop_name} is a new shop: its {plan.name} plan "
-            f"starts when you approve the shop: {billing.review_link(merchant)}{efris}"
+            f"starts when you approve the shop{where}{efris}"
         )
     # Straight into the menu, so the merchant can book right away.
     conversation = session.get(Conversation, merchant.phone) or Conversation(phone=merchant.phone, role="merchant")
     session.add(conversation)
     merchant_bot.show_menu(
-        session,
-        conversation,
-        merchant,
-        f"🎉 Payment received! {plans.start_message(approval.start)}{follows}",
-        now=event.received_at,
+        session, conversation, merchant, f"🎉 Payment received! {plans.start_message(approval.start)}{follows}", now=at
     )
     if approval.start.queued:
         plan_note = f"renewal of {plan.name} starts {when(approval.start.starts)}"
@@ -201,11 +206,7 @@ def cmd_approve(session, admin, args, event):
         plan_note = f"now on {plan.name}"
     if approval.receipt:
         return f"✅ Approved {request.momo_reference}: {merchant.shop_name} {plan_note}. Receipt {approval.receipt.number} sent."
-    billing.ask_admins_for_fdn(session, approval.fiscal)
-    return (
-        f"✅ Approved {request.momo_reference}: {merchant.shop_name} {plan_note}.\n"
-        f"EFRIS still owed (within 24 hours): /fdn {request.momo_reference} <FDN> <code>"
-    )
+    return f"✅ Approved {request.momo_reference}: {merchant.shop_name} {plan_note}.{efris}"
 
 
 def cmd_fiscal(session, admin, args, event):
@@ -289,6 +290,11 @@ def cmd_reject(session, admin, args, event):
         plans.reject_plan_request(session, request, admin, event.received_at)
     except PlanError as exc:
         raise CommandError(str(exc)) from None
+    return tell_payment_not_found(session, request)
+
+
+def tell_payment_not_found(session, request: PlanRequest) -> str:
+    """A claimed hand payment that never arrived (rejected on WhatsApp or the dashboard)."""
     merchant = session.get(Merchant, request.merchant_id)
     box(session).text(
         merchant.phone,

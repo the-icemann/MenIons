@@ -183,8 +183,15 @@ PART 4: RECEIVE A MESSAGE (KAPSO -> BACKEND)
         --event whatsapp.message.delivered --event whatsapp.message.read
         --event whatsapp.message.failed
     On a real number, "--kind meta" still works as written above.
-    The tunnel address changes every time cloudflared restarts. When it
-    does, update the webhook URL in the dashboard (or ask Claude).
+    The tunnel address changes every time cloudflared restarts, and a
+    quick tunnel dies for good if this laptop loses its internet for more
+    than a minute or so (cloudflared then logs "Tunnel not found"; Kapso's
+    deliveries fail and replies stop). Start a new tunnel, then run:
+        python3 scripts/point-webhooks.py https://<new-tunnel-host>
+    It sets PUBLIC_BASE_URL in .env, moves the Kapso webhooks (the
+    project's own one in "Sandbox WhatsApp -> Manage Webhooks" is the one
+    that delivers) and restarts the api and worker. Messages sent while the
+    tunnel was down are not delivered again: send them again.
 
 4.3 [YOU] Kapso gives the webhook a secret key. Put it in .env:
         KAPSO_WEBHOOK_SECRET=<the secret>
