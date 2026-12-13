@@ -169,7 +169,7 @@ def test_a_failed_payment_explains_why_and_can_be_retried(session, gateway):
     gateway.fail(session.execute(select(Deposit).order_by(Deposit.id.desc())).scalars().first().deposit_id)
     run(session, billing.poll_deposits, T0 + timedelta(days=1))
     out = tap(session, merchant.phone, f"manual:{request.id}")
-    assert request.momo_reference in body(out, merchant.phone) and "0700000099" in body(out, merchant.phone)
+    assert request.momo_reference in body(out, merchant.phone) and "0700 000099" in body(out, merchant.phone)
 
 
 def test_rejected_at_once_and_one_attempt_at_a_time(session, gateway):

@@ -269,14 +269,25 @@ def show_plans(session: Session, conversation: Conversation, merchant: Merchant)
 def _payment_instructions(request: PlanRequest) -> str:
     settings = get_settings()
     plan = plans.get_plan(request.plan)
-    to = settings.momo_pay_number or "our Mobile Money number"
+    to = _momo_number(settings.momo_pay_number) or "our Mobile Money number"
     name = f" ({settings.momo_pay_name})" if settings.momo_pay_name else ""
     return (
         f"*{plan.name}*: {ugx(plan.price_ugx)} for {plan.drops} drops.\n\n"
-        f"1. Send {ugx(request.amount_ugx)} by Mobile Money to *{to}*{name}.\n"
+        f"1. Send {ugx(request.amount_ugx)} by Mobile Money (MTN or Airtel) to *{to}*{name}.\n"
         f"2. Use this as the reason/reference: *{request.momo_reference}*\n"
-        "3. Tap *I've paid* below.\n\nYour plan starts as soon as we confirm the payment."
+        "3. Tap *I've paid* below.\n\nWe check each payment by hand, and your plan starts as soon as we've confirmed it. "
+        "Keep the Mobile Money confirmation SMS until then."
     )
+
+
+def _momo_number(number: str) -> str:
+    """MOMO_PAY_NUMBER as people dial it: '+256772130581', '256772130581' or '0772130581' -> '0772 130581'."""
+    digits = "".join(c for c in number if c.isdigit())
+    if digits.startswith("256") and len(digits) == 12:
+        return local_phone("+" + digits)
+    if digits.startswith("0") and len(digits) == 10:
+        return local_phone("+256" + digits[1:])
+    return number.strip()
 
 
 def _start_note(merchant: Merchant, plan_key: str, at: datetime) -> str:
@@ -493,7 +504,9 @@ def handle_plan_step(session: Session, event: InboundEvent, conversation: Conver
             session,
             f"💰 Payment claimed: {merchant.shop_name}, {plan.name}, {ugx(request.amount_ugx)}, "
             f"ref {request.momo_reference}, from {local_phone(merchant.phone)}.\n"
-            f"Check MoMo, then: /approve {request.momo_reference}\n"
+            f"{'A NEW shop: check its photos too. ' if merchant.status == MerchantStatus.PENDING else ''}"
+            f"Check MoMo, then confirm on the dashboard: {get_settings().public_base_url}/admin/merchants/{merchant.id}\n"
+            f"or here: /approve {request.momo_reference}\n"
             f"(add the FDN and code if you've already issued the EFRIS receipt: /approve {request.momo_reference} <FDN> <code>)\n"
             f"or: /reject {request.momo_reference}",
         )

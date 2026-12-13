@@ -145,10 +145,12 @@ def test_from_first_hello_to_delivered(session):
     # Plan purchase
     out = pick(session, shop, "plan:weekly_gold")
     request = session.execute(select(PlanRequest).where(PlanRequest.merchant_id == merchant.id)).scalar_one()
-    assert request.momo_reference in body(out, shop) and "0700000099" in body(out, shop)
+    assert request.momo_reference in body(out, shop) and "0700 000099" in body(out, shop)
     out = tap(session, shop, f"paid:{request.id}")
     assert request.status == PlanRequestStatus.PAYMENT_CLAIMED
     assert f"/approve {request.momo_reference}" in body(out, ADMIN)
+    assert f"https://menions.test/admin/merchants/{merchant.id}" in body(out, ADMIN)  # confirm on the dashboard
+    assert "A NEW shop" in body(out, ADMIN)
     assert "checking" in body(say(session, shop, "hi"), shop)
 
     out = say(session, ADMIN, f"/approve {request.momo_reference} FDN-1001 VC-77")
@@ -510,3 +512,10 @@ def test_a_pending_shop_cannot_approve_itself(session):
     session.refresh(request)
     session.refresh(merchant)
     assert request.status == PlanRequestStatus.PAYMENT_CLAIMED and merchant.status == MerchantStatus.PENDING
+
+
+@pytest.mark.parametrize("configured", ["+256772130581", "256772130581", "0772130581", "0772 130 581"])
+def test_the_mobile_money_number_is_shown_as_people_dial_it(configured):
+    from app.bots.merchant import _momo_number
+
+    assert _momo_number(configured) == "0772 130581"
