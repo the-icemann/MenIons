@@ -35,7 +35,8 @@
   .topbar { display: none; }
   nav.side { color: var(--side-ink); padding: 24px 14px; position: sticky; top: 0; height: 100vh;
              display: flex; flex-direction: column; gap: 2px; overflow-y: auto; background: var(--side);
-             background-image: radial-gradient(120% 60% at 0% 0%, rgba(79,191,137,.14), transparent 60%); }
+             background-image: radial-gradient(120% 60% at 0% 0%, rgba(79,191,137,.14), transparent 60%);
+             scrollbar-width: thin; scrollbar-color: var(--side-on) transparent; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px;
            color: #fff; letter-spacing: .01em; }
   nav.side .brand { padding: 0 12px 24px; }
@@ -146,7 +147,8 @@
                       white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); max-height: 220px; overflow-y: auto; }
 
   @media (max-width: 900px) {
-    .shell { grid-template-columns: minmax(0, 1fr); }
+    /* Block layout on phones: in a grid, short pages stretched the top bar to fill the screen. */
+    .shell { display: block; }
     /* A slim sticky bar with the brand and a menu button; the sidebar becomes a drawer. */
     .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; position: sticky; top: 0;
               z-index: 20; padding: 10px 12px 10px 16px; padding-top: max(10px, env(safe-area-inset-top));
