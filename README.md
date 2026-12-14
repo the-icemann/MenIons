@@ -21,7 +21,7 @@ the customer of an open order, or anyone else.
 | Pending merchant | Pay for the plan: a PIN prompt on their phone (`PAYMENTS_PROVIDER=pawapay`), or Mobile Money sent by hand with a reference and *I've paid*. See [Plan payments and EFRIS](#plan-payments-and-efris) |
 | Merchant | Menu (opens by itself once paid): book a delivery, my orders, cancel an order, my plan, buy or renew, tax details (optional TIN), help. The customer is picked from recent customers, shared as a contact card (📎 → Contact), or typed |
 | Customer | Shares the delivery location (that makes the order READY), adds directions, asks for status. Gets the 4-digit drop code and an arrival estimate (`app/eta.py`: straight-line distance, a road factor and boda speeds; a range, not live traffic) |
-| Rider | Accepts the privacy notice once; their message starts their shift (GPS check-in link, *Not working* to undo); confirms the bike they take and hands it back with photos and battery level; accepts job offers (first tap wins), sends a pickup photo, then a delivery photo and the customer's code; or reports a failed delivery |
+| Rider | Accepts the privacy notice once; taps *I'm at the office* to start their shift (GPS check-in link, *Not working* to undo) or *I can't come*; confirms the bike they take and hands it back with photos and battery level; accepts job offers (first tap wins), sends a pickup photo, then a delivery photo and the customer's code; or reports a failed delivery |
 | Admin (`ADMIN_PHONES`) | Commands starting with `/`: approve hand payments, record EFRIS FDNs (`/fdn`, `/fiscal`), refunds, `/reconcile`, approve rider applications, bikes, the roster, `/shifts`, add riders (with permit, NIN and plate), assign, reschedule, cancel, unlock, suspend, data requests (`/mydata`, `/forget`). Send `/help` |
 
 **We only deliver.** The bots never ask about, collect or pass on money for the goods: payment
@@ -123,24 +123,37 @@ Monthly tier and the bundle. The WhatsApp plan list holds 10 rows at most, and a
 applicant sends "rider" → privacy, name, permit, NIN, plate (or no own bike), home, guarantor, 4 photos → Submit
   admins get a review link (/a/<id>?k=..., the photos and numbers) → /rider approve PHONE (or reject)
 office: /bike add EV-01 UFA123B SPIRO-ID, then /roster PHONE EV-01 A (and another rider on group B)
-rider's first message in their slot → shift starts (late minutes recorded), GPS check-in link,
-  "Not working" to undo, then "Bike is fine" / "Report a problem" for the bike they take
+an hour before the shift → message with "I'm at the office" / "I can't come"
+"I'm at the office" → shift starts (late minutes recorded), GPS check-in link, "Not working" to undo,
+  then "Bike is fine" / "Report a problem" for the bike they take → job offers
+every 2 hours, between jobs → a new location link; the office is told if it isn't opened
 "Go off shift" → photos of the bike (2+) → battery % → handed back, shift ends
 ```
 
 - **The day** runs 07:00-21:00 (Kampala), split at 14:00 into a day and an evening shift. Each bike
   has a group A and a group B rider; A rides days for the first fortnight from `ROTATION_START`,
-  then they swap every 14 days. Riders not on the roster work *extra* shifts without a company bike.
-- **Starting by message.** A rostered rider's message starts their shift from 30 minutes before it
-  until the **collection deadline**: 08:30 for the day shift, 15:30 for the evening shift. Arriving
-  after 07:00 / 14:00 is allowed but recorded as late. After the deadline a message no longer starts
-  the shift or gives out the bike: the rider is told to call the office, and only `/startshift PHONE`
-  can still start it. Riders who are not rostered start shifts by message during working hours. Never in quiet hours (21:00-07:00), and not again
-  in a slot the rider ended themselves (the *Go on shift* button always works). A rider who taps
-  *Not working* in their slot is reported to the office.
+  then they swap every 14 days. Riders not on the roster
+  get no shifts, unless the office lets them work on their own motorbike (`/rider ownbike PHONE on`):
+  then they tap *Go on shift* whenever they work (an *extra* shift).
+- **Starting.** Only a button starts a shift, never a plain message. Rostered riders get a message an
+  hour before (06:00 and 13:00). *I'm at the office* starts the shift, until the **collection
+  deadline**: 08:30 for the day shift, 15:30 for the evening shift. Arriving after 07:00 / 14:00 is
+  recorded as late; after the deadline only `/startshift PHONE` can start it. *I can't come* tells the
+  office at once and stops the reminders.
+- **Nobody is asked twice.** A rider who has already worked that day (finished their shift, covered the
+  other one, or changed group) gets no more messages to come and can't start again themselves. If that
+  leaves a shift without a rider, the office is told.
+- **Cover.** `/startshift PHONE BIKE` gives a bike and the shift running now to any rider. Whoever was
+  rostered on it gets no more reminders.
+- **Bike problems.** A rider can report one when taking the bike or any time during the shift. No new
+  jobs go to that bike until they say it is safe to ride or the office sends `/bike fixed CODE`. The
+  office can take a bike out of use with `/bike repair CODE what's wrong`.
 - **Check-in.** Every shift start sends a one-time link (`/c/<token>`, valid 3 hours) that reads the
   phone's GPS once. `CHECKIN_MODE=soft` (default) only asks; `strict` holds back new job offers until
-  the rider has checked in. `/checkin waive PHONE` excuses a rider for the day. Browsers only share
+  the rider has checked in. With `OFFICE_LOCATION` set, a rider starting on a company bike must check in
+  within `OFFICE_RADIUS_M` of it to get jobs, in either mode. During the shift a new link is sent every
+  `SHIFT_LOCATION_MINUTES`, never while the rider carries a job. A link reads the location once, when the
+  rider opens it: it is not live tracking. `/checkin waive PHONE` excuses a rider for the day. Browsers only share
   location with HTTPS pages, so `PUBLIC_BASE_URL` must be https.
 - **When the bike is still out** at the start of the next shift (the previous rider is on leeway, or
   never handed it back), the incoming rider's shift starts on time but **on hold**: no job offers. The
@@ -150,10 +163,11 @@ rider's first message in their slot → shift starts (late minutes recorded), GP
 - **After each delivery** the customer confirms, the rider is offered the waiting job nearest to where
   they delivered, until the last 30 minutes of their shift; then they're told to bring the bike back.
   A delivery finished after the shift ended tells them the time the bike is due back.
-- **Offers** go only to riders on shift who may take work: checked in (strict mode), and not in the
-  last 30 minutes of a rostered shift. A Weekly Gold, Monthly or bundle merchant's priority riders come first when
+- **Offers** go only to riders on shift who may take work: a bike they have checked over that isn't out
+  for repair (or their own, if allowed), checked in (strict mode), and not in the last 30 minutes of a
+  rostered shift. A Weekly Gold, Monthly or bundle merchant's priority riders come first when
   they're on shift (with the rotation, often they aren't).
-- **The worker watches** every 30 s: a reminder 30 min before a rostered shift, a last call to the
+- **The worker watches** every 30 s: the message an hour before a rostered shift, a last call to the
   rider 30 min before the collection deadline, a no-show alert to admins at the deadline, a check-in
   reminder after 5 min, closing shifts idle for 2 hours (a rostered shift only after its scheduled
   end: waiting at the office is work) or left open after 21:00 (at the last activity, not the clock), and a nudge to hand the bike back
@@ -177,7 +191,8 @@ rider's first message in their slot → shift starts (late minutes recorded), GP
   `/bikes` (who has each bike), `/bike add CODE PLATE SPIRO-ID`, `/bike back CODE [battery%]`,
   `/roster` (today and the next swap), `/roster PHONE BIKE A|B`, `/roster PHONE off`,
   `/shifts [yesterday|DATE]` (hours, lateness, check-in, deliveries, bike handovers, no-shows),
-  `/checkin waive PHONE`, `/startshift PHONE`, `/endshift PHONE`.
+  `/checkin waive PHONE`, `/startshift PHONE [BIKE]`, `/endshift PHONE`, `/bike repair|fixed CODE`,
+  `/rider ownbike PHONE on|off`.
 
 ### Spiro
 
@@ -328,10 +343,12 @@ git-ignored.
 | `CHECKIN_EXACT_DAYS` | Days riders' exact check-in locations are kept before rounding to ~1 km (default 14) |
 | `SHIFT_DAY_START_HOUR`, `SHIFT_CHANGE_HOUR`, `SHIFT_DAY_END_HOUR` | The working day and its split, Kampala hours (default 7, 14, 21) |
 | `ROTATION_START` | The Monday group A starts a fortnight of day shifts (default 2026-11-30) |
-| `SHIFT_EARLY_MINUTES` | A message starts a rostered shift this early (default 30) |
+| `SHIFT_EARLY_MINUTES` | Riders get the *I'm at the office* message, and can start, this long before a rostered shift (default 60: 06:00 and 13:00) |
 | `SHIFT_COLLECT_MINUTES` | The latest to collect the bike, after the shift's start (default 90: 08:30 and 15:30) |
 | `SHIFT_IDLE_HOURS` | Close a shift after this long without activity (default 2) |
 | `SHIFT_LAST_OFFER_MINUTES` | No new offers this close to the end of a rostered shift (default 30) |
+| `SHIFT_LOCATION_MINUTES` | During a shift, ask for the rider's location this often (default 120, 0: never) |
+| `OFFICE_LOCATION`, `OFFICE_RADIUS_M` | The office's pin as `latitude,longitude`, and how near riders must be to check in (default empty: not compared; 300 m) |
 | `SPIRO_EMERGENCY_PHONE` | Spiro's number for a stolen bike, shown in the "possibly missing" alert |
 | `CHECKIN_MODE` | `soft` (default: ask) or `strict` (no new offers until checked in) |
 | `ADMIN_EMAILS` | Google addresses allowed into the dashboard (comma-separated) |

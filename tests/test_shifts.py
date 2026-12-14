@@ -110,13 +110,13 @@ def test_slots_follow_the_working_day(session):
 # --- Starting a shift by message ----------------------------------------------------------------
 
 
-def test_a_rostered_riders_first_message_starts_their_shift_with_bike_and_check_in(session):
+def test_a_rostered_rider_arriving_starts_their_shift_with_bike_and_check_in(session):
     bike = make_bike(session)
     rider = rostered(session, bike, "A")
-    out = say(session, rider.phone, "Morning", kla(f"{DAY1} 06:50"))
+    out = tap(session, rider.phone, "r:here", kla(f"{DAY1} 06:50"))
     shift = open_shift(session, rider)
     assert rider.on_shift and shift.kind == "day" and shift.bike_id == bike.id and shift.late_minutes == 0
-    assert shift.start_source == "message"
+    assert shift.start_source == "button"
     text_out = body(out, rider.phone)
     assert "Day shift started at 06:50 on EV-01 (UFA123B)" in text_out
     assert "https://menions.test/c/" in text_out
@@ -130,33 +130,44 @@ def test_a_rostered_riders_first_message_starts_their_shift_with_bike_and_check_
 
 def test_arriving_after_seven_is_late_but_allowed(session):
     rider = rostered(session, make_bike(session), "A")
-    out = say(session, rider.phone, "hi", kla(f"{DAY1} 07:22"))
+    out = tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:22"))
     assert open_shift(session, rider).late_minutes == 22
     assert "22 min late" in body(out)
 
 
 def test_no_auto_start_outside_the_riders_own_slot(session):
     rider = rostered(session, make_bike(session), "A")  # day rider
-    out = say(session, rider.phone, "hi", kla(f"{DAY1} 16:00"))
+    out = tap(session, rider.phone, "r:here", kla(f"{DAY1} 16:00"))
     assert not rider.on_shift and open_shift(session, rider) is None
     assert ("r:on", "Go on shift") in buttons(out, rider.phone)
     # The button still works: an extra shift, without the rostered bike.
+    assert "tomorrow at 07:00" in body(out)
+    # The button gives neither the bike nor, without one of their own, a shift.
     tap(session, rider.phone, "r:on", kla(f"{DAY1} 16:01"))
-    shift = open_shift(session, rider)
+    assert open_shift(session, rider) is None
+    rider.own_bike = True
+    other = make_rider(session, on_shift=False, name="Okello P")
+    tap(session, other.phone, "r:on", kla(f"{DAY1} 16:01"))
+    shift = open_shift(session, other)
     assert shift.kind == "extra" and shift.bike_id is None and shift.start_source == "button"
 
 
-def test_quiet_hours_need_the_button(session):
-    rider = make_rider(session, on_shift=False)  # not rostered
-    say(session, rider.phone, "hi", kla(f"{DAY1} 22:30"))
+def test_a_message_never_starts_a_shift(session):
+    rider = make_rider(session, on_shift=False)  # on their own motorbike
+    say(session, rider.phone, "Thank you!", kla(f"{DAY1} 09:00"))
     assert open_shift(session, rider) is None
-    say(session, rider.phone, "hi", kla(f"{DAY1} 09:00"))
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:01"))
     assert open_shift(session, rider).kind == "extra"
+    rostered_rider = rostered(session, make_bike(session), "A")
+    out = say(session, rostered_rider.phone, "I'm sick and can't come today", kla(f"{DAY1} 06:41"))
+    assert open_shift(session, rostered_rider) is None
+    assert [b for b, _ in buttons(out, rostered_rider.phone)] == ["r:here", "r:cant"]
+
 
 
 def test_not_working_undoes_the_start_and_isnt_restarted_by_the_next_message(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "ok", kla(f"{DAY1} 07:05"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:05"))
     shift = open_shift(session, rider)
     out = tap(session, rider.phone, "r:notworking", kla(f"{DAY1} 07:06"))
     assert "not counted" in body(out)
@@ -169,14 +180,14 @@ def test_not_working_undoes_the_start_and_isnt_restarted_by_the_next_message(ses
 
 def test_messages_keep_the_shift_active(session):
     rider = make_rider(session, on_shift=False)
-    say(session, rider.phone, "hi", kla(f"{DAY1} 09:00"))
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
     say(session, rider.phone, "menu", kla(f"{DAY1} 10:30"))
     assert open_shift(session, rider).last_activity_at == kla(f"{DAY1} 10:30")
 
 
 def test_a_rider_already_on_shift_from_before_gets_a_shift_row_quietly(session):
     rider = make_rider(session)  # on_shift=True, no shift row
-    out = say(session, rider.phone, "hi", kla(f"{DAY1} 09:00"))
+    out = tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
     shift = open_shift(session, rider)
     assert shift is not None and "check in" not in body(out).lower()
     assert session.execute(select(CheckIn).where(CheckIn.shift_id == shift.id)).scalar_one_or_none() is None
@@ -186,7 +197,7 @@ def test_a_rider_already_on_shift_from_before_gets_a_shift_row_quietly(session):
 
 
 def _start(session, rider, at):
-    say(session, rider.phone, "hi", at)
+    tap(session, rider.phone, "r:here" if rider.rotation_group else "r:on", at)
     shift = open_shift(session, rider)
     return shift, session.execute(select(CheckIn).where(CheckIn.shift_id == shift.id)).scalar_one()
 
@@ -246,7 +257,9 @@ def test_strict_mode_offers_jobs_only_after_check_in(session, monkeypatch):
 
 def test_no_new_offers_in_the_last_half_hour_of_a_rostered_shift(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
+    assert not shifts.can_get_offers(session, rider, kla(f"{DAY1} 07:01"))  # check the bike first
+    tap(session, rider.phone, "r:bike_ok", kla(f"{DAY1} 07:02"))
     assert shifts.can_get_offers(session, rider, kla(f"{DAY1} 13:29"))
     assert not shifts.can_get_offers(session, rider, kla(f"{DAY1} 13:31"))
 
@@ -257,7 +270,7 @@ def test_no_new_offers_in_the_last_half_hour_of_a_rostered_shift(session):
 def test_handing_back_the_bike_and_the_next_rider_reporting_a_problem(session):
     bike = make_bike(session)
     morning, evening = rostered(session, bike, "A"), rostered(session, bike, "B", name="Okello P")
-    say(session, morning.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, morning.phone, "r:here", kla(f"{DAY1} 07:00"))
     tap(session, morning.phone, "r:bike_ok", kla(f"{DAY1} 07:01"))
     shift = open_shift(session, morning)
     assert shifts.received(session, shift)
@@ -277,7 +290,7 @@ def test_handing_back_the_bike_and_the_next_rider_reporting_a_problem(session):
     ret = session.execute(select(BikeCheck).where(BikeCheck.kind == "return")).scalar_one()
     assert ret.battery_pct == 45 and ret.shift_id == shift.id
 
-    out = say(session, evening.phone, "hi", kla(f"{DAY1} 14:05"))
+    out = tap(session, evening.phone, "r:here", kla(f"{DAY1} 14:05"))
     assert "Last handed back by Musa K at 14:03, battery 45%" in body(out)
     tap(session, evening.phone, "r:bike_bad", kla(f"{DAY1} 14:06"))
     photo(session, evening.phone, kla(f"{DAY1} 14:06"))
@@ -291,7 +304,7 @@ def test_handing_back_the_bike_and_the_next_rider_reporting_a_problem(session):
 
 def test_no_going_off_shift_with_jobs_in_progress(session):
     rider = make_rider(session, on_shift=False)
-    say(session, rider.phone, "hi", kla(f"{DAY1} 09:00"))
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
     advance(session, book(session, make_merchant(session)), rider, S.PICKED_UP)
     assert "in progress" in body(tap(session, rider.phone, "r:off", kla(f"{DAY1} 10:00")))
     assert "in progress" in body(tap(session, rider.phone, "r:notworking", kla(f"{DAY1} 10:00")))
@@ -308,7 +321,7 @@ def test_reminder_last_call_then_no_show_at_the_collection_deadline(session):
     out = take_outbox(session)
     assert "starts at 07:00. Collect EV-01 (UFA123B) by 08:30" in body(out, rider.phone)
     ((template, values),) = [m.template for m in out if m.template]
-    assert template.name == "menions_shift_reminder" and values == ["day", "07:00", "EV-01 (UFA123B)", "08:30"]
+    assert template.name == "menions_shift_today" and values == ["day", "07:00-14:00", "EV-01 (UFA123B)", "08:30"]
     shifts.watch(session, kla(f"{DAY1} 06:45"))
     shifts.watch(session, kla(f"{DAY1} 07:20"))  # late, but no alert yet: they have until 08:30
     assert take_outbox(session) == []
@@ -336,7 +349,7 @@ def test_the_evening_deadline_is_half_past_three(session):
 
 def test_up_to_the_deadline_a_message_starts_the_shift_late(session):
     rider = rostered(session, make_bike(session), "A")
-    out = say(session, rider.phone, "here", kla(f"{DAY1} 08:29"))
+    out = tap(session, rider.phone, "r:here", kla(f"{DAY1} 08:29"))
     shift = open_shift(session, rider)
     assert shift.kind == "day" and shift.bike_id and shift.late_minutes == 89 and "89 min late" in body(out)
 
@@ -344,7 +357,7 @@ def test_up_to_the_deadline_a_message_starts_the_shift_late(session):
 def test_after_the_deadline_only_the_office_can_start_the_shift(session):
     bike = make_bike(session)
     rider = rostered(session, bike, "A")
-    out = say(session, rider.phone, "sorry I'm here", kla(f"{DAY1} 08:31"))
+    out = tap(session, rider.phone, "r:here", kla(f"{DAY1} 08:31"))
     assert "latest to collect EV-01 (UFA123B) for your day shift was 08:30" in body(out, rider.phone)
     assert open_shift(session, rider) is None and not rider.on_shift
     assert "Call the office" in body(tap(session, rider.phone, "r:on", kla(f"{DAY1} 08:32")))
@@ -359,23 +372,23 @@ def test_after_the_deadline_only_the_office_can_start_the_shift(session):
 
 def test_a_rider_who_collected_the_bike_can_restart_after_the_deadline(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     shifts.end_shift(session, rider, open_shift(session, rider), kla(f"{DAY1} 09:00"), "idle", actor="system")
-    say(session, rider.phone, "back", kla(f"{DAY1} 10:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 10:00"))
     shift = open_shift(session, rider)
     assert shift.kind == "day" and shift.bike_id is not None
 
 
 def test_not_working_then_coming_back_after_the_deadline_needs_the_office(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:05"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:05"))
     tap(session, rider.phone, "r:notworking", kla(f"{DAY1} 07:06"))
     assert "Call the office" in body(tap(session, rider.phone, "r:on", kla(f"{DAY1} 10:30")))
-    assert "Call the office" in body(say(session, rider.phone, "I'm here now", kla(f"{DAY1} 10:31")))
+    assert "Call the office" in body(tap(session, rider.phone, "r:here", kla(f"{DAY1} 10:31")))
     assert open_shift(session, rider) is None
     # Before the deadline the button still works.
     other = rostered(session, make_bike(session, code="EV-02", plate="UFB456C"), "A", name="Okello P")
-    say(session, other.phone, "hi", kla(f"{DAY1} 07:05"))
+    tap(session, other.phone, "r:here", kla(f"{DAY1} 07:05"))
     tap(session, other.phone, "r:notworking", kla(f"{DAY1} 07:06"))
     tap(session, other.phone, "r:on", kla(f"{DAY1} 08:00"))
     assert open_shift(session, other).bike_id is not None
@@ -383,7 +396,7 @@ def test_not_working_then_coming_back_after_the_deadline_needs_the_office(sessio
 
 def test_a_rider_who_handed_the_bike_back_cant_take_it_again_after_the_deadline(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     tap(session, rider.phone, "r:off", kla(f"{DAY1} 11:00"))
     photo(session, rider.phone, kla(f"{DAY1} 11:01"))
     photo(session, rider.phone, kla(f"{DAY1} 11:01"))
@@ -394,7 +407,7 @@ def test_a_rider_who_handed_the_bike_back_cant_take_it_again_after_the_deadline(
 
 def test_a_rostered_shift_is_not_idle_before_its_end(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     shift = open_shift(session, rider)
     shifts.watch(session, kla(f"{DAY1} 12:00"))  # 5 hours quiet, still within 07:00-14:00
     assert shift.ended_at is None
@@ -402,7 +415,7 @@ def test_a_rostered_shift_is_not_idle_before_its_end(session):
 
 def test_idle_shifts_close_at_the_last_activity(session):
     rider = make_rider(session, on_shift=False)
-    say(session, rider.phone, "hi", kla(f"{DAY1} 09:00"))
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
     shift = open_shift(session, rider)
     shifts.watch(session, kla(f"{DAY1} 10:30"))
     assert shift.ended_at is None
@@ -412,7 +425,7 @@ def test_idle_shifts_close_at_the_last_activity(session):
 
 def test_shifts_left_open_close_after_the_working_day(session):
     rider = make_rider(session, on_shift=False)
-    say(session, rider.phone, "hi", kla(f"{DAY1} 20:00"))
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 20:00"))
     say(session, rider.phone, "menu", kla(f"{DAY1} 20:50"))
     shift = open_shift(session, rider)
     shifts.watch(session, kla(f"{DAY1} 21:01"))
@@ -426,7 +439,7 @@ def test_shifts_left_open_close_after_the_working_day(session):
 def test_check_in_reminder_and_bike_return_nudge(session):
     bike = make_bike(session)
     rider = rostered(session, bike, "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 07:06"))
     assert "Reminder: 📍 Check in" in body(take_outbox(session), rider.phone)
@@ -442,7 +455,7 @@ def test_check_in_reminder_and_bike_return_nudge(session):
 
 def test_ending_a_bike_shift_without_handover_alerts_the_office(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     out = say(session, ADMIN, f"/endshift {rider.phone}", kla(f"{DAY1} 09:00"))
     assert "isn't recorded as handed back: if it's at the office, /bike back EV-01" in body(out, ADMIN)
     assert not rider.on_shift
@@ -473,7 +486,7 @@ def test_bikes_and_the_roster(session):
 
 def test_the_shifts_report(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:12"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:12"))
     advance(session, book(session, make_merchant(session)), rider, S.DELIVERED, at=kla(f"{DAY1} 09:00"))
     report = body(say(session, ADMIN, "/shifts", kla(f"{DAY1} 10:00")), ADMIN)
     assert "Musa K · day · EV-01 (UFA123B)" in report
@@ -483,7 +496,7 @@ def test_the_shifts_report(session):
 
 def test_rider_events_are_append_only(session):
     rider = make_rider(session, on_shift=False)
-    say(session, rider.phone, "hi", kla(f"{DAY1} 09:00"))
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
     with pytest.raises(DBAPIError), session.begin_nested():
         session.execute(text("UPDATE rider_events SET kind = 'x'"))
 
@@ -512,7 +525,7 @@ def test_exact_check_in_locations_are_rounded_after_two_weeks_and_deleted_on_req
 
 def test_an_evening_bike_can_be_handed_back_after_the_shift_closed_at_nine(session):
     rider = rostered(session, make_bike(session), "B")  # evening rider
-    say(session, rider.phone, "hi", kla(f"{DAY1} 14:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 14:00"))
     say(session, rider.phone, "on my way back", kla(f"{DAY1} 20:55"))
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 21:01"))
@@ -528,7 +541,7 @@ def test_an_evening_bike_can_be_handed_back_after_the_shift_closed_at_nine(sessi
 
 def test_not_working_in_a_rostered_slot_tells_the_office(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     out = tap(session, rider.phone, "r:notworking", kla(f"{DAY1} 07:01"))
     assert "tapped *Not working* for their day shift: EV-01 (UFA123B) has no rider" in body(out, ADMIN)
 
@@ -582,7 +595,7 @@ def test_the_escalation_ladder_for_a_bike_not_handed_back(session, client, monke
 
 def test_the_ladder_waits_while_the_rider_is_still_delivering(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     order = advance(session, book(session, make_merchant(session)), rider, S.PICKED_UP, at=kla(f"{DAY1} 13:20"))
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 14:15"))  # still delivering at the end of the shift: leeway
@@ -604,8 +617,8 @@ def test_the_ladder_waits_while_the_rider_is_still_delivering(session):
 def test_the_next_rider_is_warned_when_the_bike_was_never_handed_back(session):
     bike = make_bike(session)
     morning, evening = rostered(session, bike, "A"), rostered(session, bike, "B", name="Okello P")
-    say(session, morning.phone, "hi", kla(f"{DAY1} 07:00"))
-    out = say(session, evening.phone, "hi", kla(f"{DAY1} 14:00"))
+    tap(session, morning.phone, "r:here", kla(f"{DAY1} 07:00"))
+    out = tap(session, evening.phone, "r:here", kla(f"{DAY1} 14:00"))
     assert "hasn't been handed back by Musa K yet" in body(out, evening.phone)
     assert ("r:bike_ok", "✅ Bike is fine") not in buttons(out, evening.phone)
     assert "Okello P is starting their evening shift but EV-01 (UFA123B) is still with Musa K" in body(out, ADMIN)
@@ -627,7 +640,7 @@ def test_spiro_id_is_kept_on_the_bike(session):
 
 def test_a_shift_the_system_closes_is_overdue_from_its_scheduled_end_not_the_last_message(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     say(session, rider.phone, "waiting at the office", kla(f"{DAY1} 11:30"))
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 14:00"))  # idle-closed now, dated 11:30
@@ -639,26 +652,21 @@ def test_a_shift_the_system_closes_is_overdue_from_its_scheduled_end_not_the_las
     assert "hasn't handed back EV-01 (UFA123B) yet (due back 14:15)" in out and "POSSIBLY MISSING" not in out
 
 
-def test_an_extra_shift_becomes_the_rostered_one_when_the_slot_opens(session):
+def test_an_extra_shift_becomes_the_rostered_one_on_arrival(session):
     bike = make_bike(session)
-    rider = rostered(session, bike, "B")  # evening rider
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 13:00"))
+    rider = rostered(session, bike, "B")  # evening rider who also has a motorbike
+    rider.own_bike = True
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
     assert open_shift(session, rider).kind == "extra"
     take_outbox(session)
-    shifts.watch(session, kla(f"{DAY1} 13:30"))
+    shifts.watch(session, kla(f"{DAY1} 13:00"))
+    assert ("r:here", "I'm at the office") in buttons(take_outbox(session), rider.phone)
+    say(session, rider.phone, "on my way", kla(f"{DAY1} 13:20"))
+    assert open_shift(session, rider) is None or open_shift(session, rider).kind == "extra"
+    out = tap(session, rider.phone, "r:here", kla(f"{DAY1} 13:40"))
     shift = open_shift(session, rider)
     assert shift.kind == "evening" and shift.bike_id == bike.id
-    assert "Evening shift started at 13:30 on EV-01" in body(take_outbox(session), rider.phone)
-    shifts.watch(session, kla(f"{DAY1} 15:31"))
-    assert "No-show" not in body(take_outbox(session), ADMIN)
-
-
-def test_a_message_also_turns_an_extra_shift_into_the_rostered_one(session):
-    rider = rostered(session, make_bike(session), "A")
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 06:00"))  # before the window
-    assert open_shift(session, rider).kind == "extra"
-    say(session, rider.phone, "at the office", kla(f"{DAY1} 06:45"))
-    assert open_shift(session, rider).kind == "day"
+    assert "Evening shift started at 13:40 on EV-01" in body(out, rider.phone)
 
 
 def test_strict_mode_can_t_be_bypassed_by_listing_or_accepting_jobs(session, monkeypatch):
@@ -669,36 +677,36 @@ def test_strict_mode_can_t_be_bypassed_by_listing_or_accepting_jobs(session, mon
     out = tap(session, rider.phone, "r:open", kla(f"{DAY1} 22:00"))  # quiet hours: no auto-start
     assert "Go on shift* and check in first" in body(out)
     out = tap(session, rider.phone, f"acc:{order.id}", kla(f"{DAY1} 22:01"))
-    assert "Check in first" in body(out) and order.status == S.READY
+    assert "check in first" in body(out) and order.status == S.READY
 
 
 def test_strict_mode_reissues_an_expired_check_in_link(session, monkeypatch):
     monkeypatch.setattr(get_settings(), "checkin_mode", "strict")
     rider = make_rider(session, on_shift=False)
     _start(session, rider, kla(f"{DAY1} 07:30"))
-    assert "https://menions.test/c/" not in body(say(session, rider.phone, "ok", kla(f"{DAY1} 08:00")))
+    assert "https://menions.test/c/" not in body(tap(session, rider.phone, "r:on", kla(f"{DAY1} 08:00")))
     out = say(session, rider.phone, "the link expired", kla(f"{DAY1} 11:00"))
     assert "📍 Check in" in body(out)
     links = session.execute(select(CheckIn).where(CheckIn.rider_id == rider.id)).scalars().all()
     assert len(links) == 2
     legacy = make_rider(session, name="Okello P")  # on shift from before check-ins existed
-    assert "📍 Check in" in body(say(session, legacy.phone, "hi", kla(f"{DAY1} 09:00")))
+    assert "📍 Check in" in body(tap(session, legacy.phone, "r:on", kla(f"{DAY1} 09:00")))
 
 
 def test_not_working_only_undoes_a_fresh_start(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     out = tap(session, rider.phone, "r:notworking", kla(f"{DAY1} 07:20"))
     assert "can't be undone" in body(out) and open_shift(session, rider) is not None
     other = rostered(session, make_bike(session, code="EV-02", plate="UFB456C"), "A", name="Okello P")
-    say(session, other.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, other.phone, "r:here", kla(f"{DAY1} 07:00"))
     tap(session, other.phone, "r:bike_ok", kla(f"{DAY1} 07:02"))
     assert "can't be undone" in body(tap(session, other.phone, "r:notworking", kla(f"{DAY1} 07:05")))
 
 
 def test_a_stuck_delivery_pauses_the_bike_alerts_for_two_hours_at_most(session):
     rider = rostered(session, make_bike(session), "B")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 14:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 14:00"))
     order = advance(session, book(session, make_merchant(session)), rider, S.PICKED_UP, at=kla(f"{DAY1} 20:20"))
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 22:00"))
@@ -724,7 +732,7 @@ def test_after_a_delivery_the_rider_is_offered_the_nearest_waiting_job(session):
     from app.models import Merchant
 
     rider = make_rider(session, on_shift=False)
-    say(session, rider.phone, "hi", kla(f"{DAY1} 09:00"))
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
     near = make_merchant(session, shop_name="Near Shop", pickup_lat=0.3140, pickup_lng=32.5815)
     far = make_merchant(session, shop_name="Far Shop", pickup_lat=0.4000, pickup_lng=32.7000)
     first = advance(session, book(session, near), rider, S.ASSIGNED, at=kla(f"{DAY1} 09:05"))
@@ -740,7 +748,7 @@ def test_after_a_delivery_the_rider_is_offered_the_nearest_waiting_job(session):
 
 def test_no_next_job_in_the_last_half_hour_but_a_reminder_to_bring_the_bike(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     order = advance(session, book(session, make_merchant(session)), rider, S.ASSIGNED, at=kla(f"{DAY1} 13:00"))
     advance(session, book(session, make_merchant(session)), rider, S.READY, at=kla(f"{DAY1} 13:01"))
     out = _deliver_by_bot(session, rider, order, kla(f"{DAY1} 13:40"))
@@ -751,7 +759,7 @@ def test_no_next_job_in_the_last_half_hour_but_a_reminder_to_bring_the_bike(sess
 
 def test_a_delivery_finished_after_the_shift_tells_the_rider_when_the_bike_is_due(session):
     rider = rostered(session, make_bike(session), "A")
-    say(session, rider.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, rider.phone, "r:here", kla(f"{DAY1} 07:00"))
     order = advance(session, book(session, make_merchant(session)), rider, S.ASSIGNED, at=kla(f"{DAY1} 13:25"))
     out = _deliver_by_bot(session, rider, order, kla(f"{DAY1} 14:20"))
     assert "Your shift ended at 14:00. Please bring EV-01 (UFA123B) back to the office by *15:20*" in body(
@@ -767,7 +775,7 @@ def _day_rider_still_out(session):
     """Musa (day) is still delivering at 14:00; Okello (evening) arrives for EV-01."""
     bike = make_bike(session)
     musa, okello = rostered(session, bike, "A"), rostered(session, bike, "B", name="Okello P")
-    say(session, musa.phone, "hi", kla(f"{DAY1} 07:00"))
+    tap(session, musa.phone, "r:here", kla(f"{DAY1} 07:00"))
     tap(session, musa.phone, "r:bike_ok", kla(f"{DAY1} 07:01"))
     order = advance(session, book(session, make_merchant(session)), musa, S.PICKED_UP, at=kla(f"{DAY1} 13:20"))
     return bike, musa, okello, order
@@ -779,7 +787,7 @@ def test_the_next_rider_is_on_hold_without_offers_until_the_bike_is_back_and_che
     shifts.watch(session, kla(f"{DAY1} 13:30"))
     assert "Collect EV-01 (UFA123B) by 15:30" in body(take_outbox(session), okello.phone)  # the usual reminder
 
-    out = say(session, okello.phone, "here", kla(f"{DAY1} 14:00"))
+    out = tap(session, okello.phone, "r:here", kla(f"{DAY1} 14:00"))
     shift = open_shift(session, okello)
     assert shift.kind == "evening" and shift.late_minutes == 0  # on time
     assert "job offers start once you have the bike" in body(out, okello.phone)
@@ -826,7 +834,7 @@ def test_coming_late_because_the_bike_was_out_isnt_refused(session):
     bike, musa, okello, order = _day_rider_still_out(session)
     advance(session, order, musa, S.DELIVERED, at=kla(f"{DAY1} 15:30"))
     say(session, ADMIN, "/bike back EV-01 40", kla(f"{DAY1} 15:45"))
-    out = say(session, okello.phone, "I'm here now", kla(f"{DAY1} 16:30"))  # after 15:30, before 17:15
+    out = tap(session, okello.phone, "r:here", kla(f"{DAY1} 16:30"))  # after 15:30, before 17:15
     shift = open_shift(session, okello)
     assert shift is not None and shift.bike_id == bike.id
     assert shift.late_minutes == 45  # counted from 15:45, when the bike was back
@@ -838,7 +846,7 @@ def test_coming_late_because_the_bike_was_out_isnt_refused(session):
 
 def test_the_office_recording_the_bike_back_credits_the_rider_who_had_it(session):
     bike, musa, okello, order = _day_rider_still_out(session)
-    say(session, okello.phone, "here", kla(f"{DAY1} 14:00"))
+    tap(session, okello.phone, "r:here", kla(f"{DAY1} 14:00"))
     advance(session, order, musa, S.DELIVERED, at=kla(f"{DAY1} 15:30"))
     out = say(session, ADMIN, "/bike back EV-01 40", kla(f"{DAY1} 15:45"))
     assert "recorded as back at the office (from Musa K)" in body(out, ADMIN)
@@ -850,7 +858,7 @@ def test_the_office_recording_the_bike_back_credits_the_rider_who_had_it(session
 
 def test_the_alerts_follow_the_rider_who_has_the_bike_not_the_one_waiting(session):
     bike, musa, okello, order = _day_rider_still_out(session)
-    say(session, okello.phone, "here", kla(f"{DAY1} 14:00"))
+    tap(session, okello.phone, "r:here", kla(f"{DAY1} 14:00"))
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 14:15"))
     out = take_outbox(session)
@@ -866,7 +874,7 @@ def test_the_alerts_follow_the_rider_who_has_the_bike_not_the_one_waiting(sessio
 
 def test_a_waiting_rider_goes_off_shift_without_handing_back_a_bike_they_never_had(session):
     bike, musa, okello, order = _day_rider_still_out(session)
-    say(session, okello.phone, "here", kla(f"{DAY1} 14:00"))
+    tap(session, okello.phone, "r:here", kla(f"{DAY1} 14:00"))
     out = tap(session, okello.phone, "r:off", kla(f"{DAY1} 17:00"))
     assert "Send photos of the bike" not in body(out) and "You're off shift" in body(out)
     assert session.execute(select(BikeCheck).where(BikeCheck.kind == "return")).first() is None
@@ -887,7 +895,7 @@ def test_a_bike_closed_at_nine_without_a_return_doesn_t_remove_the_next_deadline
     bike = make_bike(session)
     evening = rostered(session, bike, "B", name="Okello P")
     morning = rostered(session, bike, "A")
-    say(session, evening.phone, "hi", kla(f"{DAY1} 14:00"))
+    tap(session, evening.phone, "r:here", kla(f"{DAY1} 14:00"))
     say(session, evening.phone, "done", kla(f"{DAY1} 20:50"))
     shifts.watch(session, kla(f"{DAY1} 21:01"))  # closed at 20:50, never recorded as handed back
     take_outbox(session)

@@ -148,7 +148,7 @@ ROTATION_GROUPS = ("A", "B")
 SHIFT_KINDS = ("day", "evening", "extra")
 SHIFT_START_SOURCES = ("message", "button", "job", "admin")
 SHIFT_END_REASONS = ("button", "handover", "not_working", "idle", "day_end", "admin")
-BIKE_CHECK_KINDS = ("return", "receive")
+BIKE_CHECK_KINDS = ("return", "receive", "problem")
 
 
 def _one_of(column: str, values) -> str:
@@ -235,6 +235,9 @@ class Rider(Base):
     permit_number: Mapped[str | None] = mapped_column(String(32))
     national_id: Mapped[str | None] = mapped_column(String(32))
     plate: Mapped[str | None] = mapped_column(String(16))
+    # The office lets this rider work on their own motorbike (/rider ownbike). Otherwise they get
+    # jobs only on a company bike they have checked over.
+    own_bike: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     documents_checked_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     documents_checked_by: Mapped[str | None] = mapped_column(Text)
     privacy_accepted_at: Mapped[datetime | None] = mapped_column(TZDateTime)
@@ -260,6 +263,11 @@ class Bike(Base):
     plate: Mapped[str | None] = mapped_column(String(16))
     # Spiro's id for the bike, given to Spiro to locate or lock it.
     spiro_id: Mapped[str | None] = mapped_column(String(40))
+    # Out of use since then: nobody gets jobs on it until /bike fixed. repair_by is an admin, or
+    # "rider:<id>" for a problem a rider reported (that rider may still say it's safe to ride).
+    repair_since: Mapped[datetime | None] = mapped_column(TZDateTime)
+    repair_note: Mapped[str | None] = mapped_column(Text)
+    repair_by: Mapped[str | None] = mapped_column(Text)
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
 
@@ -334,7 +342,7 @@ class CheckIn(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     rider_id: Mapped[int] = mapped_column(ForeignKey("riders.id"), index=True)
     shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"), index=True)
-    purpose: Mapped[str] = mapped_column(String(16))  # shift_start (more kinds in PR 2)
+    purpose: Mapped[str] = mapped_column(String(16))  # shift_start | during_shift
     token: Mapped[str] = mapped_column(String(64), unique=True)
     requested_at: Mapped[datetime] = mapped_column(TZDateTime)
     expires_at: Mapped[datetime] = mapped_column(TZDateTime)
@@ -343,11 +351,13 @@ class CheckIn(Base):
     lat: Mapped[float | None] = mapped_column(Float)
     lng: Mapped[float | None] = mapped_column(Float)
     accuracy_m: Mapped[float | None] = mapped_column(Float)
+    # For the start of a shift on a company bike: was it at the office? NULL: not compared.
+    at_office: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class BikeCheck(Base):
     """The state of a bike as one rider hands it back (return: photos and battery) or the
-    next one takes it (receive: fine, or a problem)."""
+    next one takes it (receive: fine, or a problem), or a problem reported during the shift."""
 
     __tablename__ = "bike_checks"
     __table_args__ = (

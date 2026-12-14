@@ -86,24 +86,32 @@ class Settings(BaseSettings):
 
     # --- Rider shifts (Kampala hours) -----------------------------------------------------
     # Working day 07:00-21:00 split at 14:00 into a day and an evening shift. Outside it are
-    # quiet hours: a rider's message doesn't start a shift (the "Go on shift" button still does).
+    # quiet hours.
     shift_day_start_hour: int = 7
     shift_change_hour: int = 14
     shift_day_end_hour: int = 21
     # The Monday the rotation starts: rotation group A rides the day shift for the first
     # fortnight, group B the evening shift, then they swap every 14 days.
     rotation_start: date = date(2026, 11, 30)
-    # A rostered rider's message starts their shift from this long before it.
-    shift_early_minutes: int = 30
+    # This long before a rostered shift the rider gets a message with the "I'm at the office" and
+    # "I can't come" buttons (06:00 and 13:00), and can start it from then.
+    shift_early_minutes: int = 60
     # The latest a rostered rider may collect the bike and start, after the shift's start:
     # 90 gives 08:30 for the day shift and 15:30 for the evening shift. Arriving after the start
-    # counts as late; after the deadline a message no longer gives them the bike, the office is
+    # counts as late; after the deadline the button no longer gives them the bike, the office is
     # told (no-show) and only an admin can still start it (/startshift).
     shift_collect_minutes: int = 90
     # A shift with no activity this long is closed, at the time of the last activity.
     shift_idle_hours: float = 2
     # No new job offers to a rostered rider this close to the end of their shift.
     shift_last_offer_minutes: int = 30
+    # During a shift, a new location link is sent this often (a link reads the location once, when
+    # it's opened). Not while the rider has a job in progress. 0 turns it off.
+    shift_location_minutes: int = 120
+    # The office's pin, "latitude,longitude" as Google Maps copies it. A rider who starts a shift
+    # on a company bike must check in within OFFICE_RADIUS_M of it. Empty: not compared.
+    office_location: str = ""
+    office_radius_m: int = 300
     # Spiro's number for reporting a stolen bike and having it located or locked. Shown in the
     # "bike possibly missing" alert.
     spiro_emergency_phone: str = ""
@@ -123,6 +131,15 @@ class Settings(BaseSettings):
     # Authorised redirect URI: <PUBLIC_BASE_URL>/admin/auth/callback
     google_client_id: str = ""
     google_client_secret: str = ""
+
+    @property
+    def office_pin(self) -> tuple[float, float] | None:
+        if not self.office_location.strip():
+            return None
+        lat, lng = (float(part) for part in self.office_location.split(","))
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            raise ValueError("out of range")
+        return lat, lng
 
     @property
     def approved_templates(self) -> frozenset[str]:
@@ -189,6 +206,10 @@ class Settings(BaseSettings):
             problems.append("DATA_RETENTION_DAYS must be at least 7")
         if not 0 <= self.shift_day_start_hour < self.shift_change_hour < self.shift_day_end_hour <= 24:
             problems.append("shift hours must satisfy SHIFT_DAY_START_HOUR < SHIFT_CHANGE_HOUR < SHIFT_DAY_END_HOUR")
+        try:
+            _ = self.office_pin
+        except ValueError:
+            problems.append('OFFICE_LOCATION must be "latitude,longitude", like 0.2986,32.5926')
         if self.shift_idle_hours <= 0:
             problems.append("SHIFT_IDLE_HOURS must be more than 0")
         if bool(self.google_client_id) != bool(self.google_client_secret):

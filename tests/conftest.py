@@ -117,6 +117,7 @@ def make_merchant(session, *, plan="weekly_gold", status=MerchantStatus.ACTIVE, 
 def make_rider(session, **kwargs) -> Rider:
     kwargs.setdefault("privacy_accepted_at", T0)  # an existing rider who has accepted the notice
     kwargs.setdefault("on_shift", True)
+    kwargs.setdefault("own_bike", "bike_id" not in kwargs)  # something to ride: their own, or a rostered bike
     rider = Rider(name=kwargs.pop("name", "Musa K"), phone=phone(), **kwargs)
     session.add(rider)
     session.flush()
