@@ -418,6 +418,9 @@ class Order(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     drop_code: Mapped[str] = mapped_column(String(4))
     tracking_token: Mapped[str] = mapped_column(String(64), unique=True)
+    # When the shop told us this customer agreed to WhatsApp messages from us. NULL: they haven't,
+    # so we don't write first; the shop sends them our link and they write to us.
+    customer_agreed_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     status: Mapped[str] = mapped_column(String(16), index=True)
     drop_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Which drop it used: "plan" or "bonus" (a thank-you drop). NULL when it holds none.

@@ -144,6 +144,7 @@ def create_order(
     drop_lng: float | None = None,
     cod_ugx: int = 0,
     notes: str | None = None,
+    customer_agreed_at: datetime | None = None,
     at: datetime | None = None,
 ) -> tuple[Order, list[SideEffect]]:
     """(new) -> BOOKED, by the merchant. Uses one drop from the merchant's plan."""
@@ -172,6 +173,7 @@ def create_order(
             package=package,
             cod_ugx=cod_ugx,
             notes=notes,
+            customer_agreed_at=customer_agreed_at,
             drop_code=f"{secrets.randbelow(10_000):04d}",
             tracking_token=secrets.token_urlsafe(16),
             status=S.BOOKED,

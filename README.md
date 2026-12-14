@@ -30,7 +30,8 @@ from milestone 1 are still in the database and `app/receipts.py`, unused by the 
 show no cash lines when no cash was collected.)
 
 **Reaching the customer.** A customer has usually never written to us, so WhatsApp only allows
-an approved template. After booking, the merchant gets a click-to-chat link
+an approved template. The shop is asked once per customer whether they agreed to our
+messages (`orders.customer_agreed_at`); without a yes we never write first. After booking, the merchant gets a click-to-chat link
 (`https://wa.me/<WHATSAPP_DISPLAY_NUMBER>?text=MNI-0001`) to send the customer; when the
 customer sends it, the 24-hour window opens and the bot asks for their location. If the
 number isn't set, the merchant is told to have the customer send the order code.
