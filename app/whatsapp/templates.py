@@ -49,14 +49,17 @@ DELIVERY_LOCATION = Template(
     quick_reply="Share my location",
 )
 
-# order code, shop, rider, rider's phone, delivery code
+# order code, shop, rider, rider's phone. Not the delivery code: Meta refused a version with it
+# (INCORRECT_CATEGORY; it files codes as authentication). The customer got it when they shared
+# their location, and the button makes the customer bot send it again.
 PARCEL_ON_THE_WAY = Template(
-    "menions_parcel_on_the_way",
+    "menions_parcel_picked_up",
     "Your Menions order {{1}} from {{2}} has been picked up and is on the way to you.\n\n"
-    "Rider: {{3}}, phone {{4}}\n"
-    "Number to confirm delivery: {{5}}\n\n"
-    "Give this number to the rider only once you have the parcel in your hands.",
-    ("MNI-1042", "Grace's Boutique", "John Okello", "0772 123456", "4821"),
+    "Rider: {{3}}\n"
+    "Phone: {{4}}\n\n"
+    "Tap the button below to see your order details before the rider arrives.",
+    ("MNI-1042", "Grace's Boutique", "John Okello", "0772 123456"),
+    quick_reply="See my order",
 )
 
 # order code, "from <shop>" (to the customer) or "for <customer>" (to the shop)

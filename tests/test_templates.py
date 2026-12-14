@@ -15,6 +15,7 @@ from app.orders import SideEffect
 from app.whatsapp import templates
 from app.whatsapp.fake import FakeProvider
 from tests.conftest import T0, advance, book, make_merchant, make_rider, phone
+from tests.test_bots import tap
 
 
 @pytest.fixture
@@ -75,8 +76,8 @@ def test_order_messages_carry_their_template(session):
     advance(session, order, rider, OrderStatus.PICKED_UP)
     take_outbox(session)
     effects.run(session, [SideEffect("notify_customer_picked_up", order.id)])
-    ((to, values),) = _filled(take_outbox(session))["menions_parcel_on_the_way"]
-    assert to == order.customer_phone and values[-1] == order.drop_code
+    ((to, values),) = _filled(take_outbox(session))["menions_parcel_picked_up"]
+    assert to == order.customer_phone and order.drop_code not in values
 
     effects.run(session, [SideEffect("notify_order_cancelled", order.id)])
     found = _filled(take_outbox(session))["menions_order_cancelled"]
@@ -84,6 +85,17 @@ def test_order_messages_carry_their_template(session):
         order.customer_phone: [order.code, f"from {merchant.shop_name}"],
         merchant.phone: [order.code, f"for {order.customer_name}"],
     }
+
+
+def test_the_buttons_on_the_customer_templates_are_answered(session, provider):
+    """WhatsApp sends back a template button's own text: the customer bot must act on it."""
+    merchant, rider = make_merchant(session), make_rider(session)
+    order = book(session, merchant)
+    out = tap(session, order.customer_phone, templates.DELIVERY_LOCATION.quick_reply)
+    assert [m.kind for m in out if m.phone == order.customer_phone] == ["location_request"]
+    advance(session, order, rider, OrderStatus.PICKED_UP)
+    out = tap(session, order.customer_phone, templates.PARCEL_ON_THE_WAY.quick_reply)
+    assert order.drop_code in "".join(m.body for m in out if m.phone == order.customer_phone)
 
 
 def test_plan_reminders_carry_their_template(session):

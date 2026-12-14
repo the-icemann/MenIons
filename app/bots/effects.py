@@ -170,7 +170,7 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
                     f"Your delivery code is *{order.drop_code}*. Give it to the rider only once you have the parcel.",
                     template=(
                         templates.PARCEL_ON_THE_WAY,
-                        [order.code, merchant.shop_name, rider.name, local_phone(rider.phone), order.drop_code],
+                        [order.code, merchant.shop_name, rider.name, local_phone(rider.phone)],
                     ),
                 )
                 tell(
