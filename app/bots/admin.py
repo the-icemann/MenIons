@@ -58,8 +58,9 @@ HELP = """*Admin commands*
 /refund REF extra reason: send back a second payment
 /reconcile: check payments, plans, EFRIS and receipts agree
 /orders: open orders
-/assign MNI-0001 0772123456: give a job to a rider
-/reschedule MNI-0001: put a failed delivery back in the queue
+/assign MNI-0001 0772123456: give a job to a rider, or move it to another one at any stage
+/assign MNI-0001 0772123456 office: the same, when the parcel is at the office
+/reschedule MNI-0001: put a job back in the queue (if it was collected, bring the parcel to the office first)
 /cancel MNI-0001
 /unlock MNI-0001: reset wrong delivery codes
 /riders
@@ -335,25 +336,48 @@ def _transition(session, order, to, admin, data, event, done: str):
 
 
 def cmd_assign(session, admin, args, event):
-    _need(args, 2, "/assign MNI-0001 RIDER-PHONE")
+    _need(args, 2, "/assign MNI-0001 RIDER-PHONE  (add the word office if the parcel is there)")
     order, rider = _order(session, args[0]), _rider_by_phone(session, args[1])
-    return _transition(
-        session, order, S.ASSIGNED, admin, {"rider_id": rider.id}, event, f"{order.code} assigned to {rider.name}."
-    )
+    if order.status == S.BOOKED:
+        raise CommandError(f"{order.code} has no delivery location yet: the customer must share it first")
+    data = {"rider_id": rider.id}
+    if len(args) > 2:
+        if args[2].lower() != "office":
+            raise CommandError("after the phone you can only add the word office")
+        if order.collect_from is None and order.status not in (S.PICKED_UP, S.FAILED):
+            raise CommandError(f"{order.code} hasn't left the shop yet, so the parcel can't be at the office")
+        data["collect_from"] = orders.AT_OFFICE
+    reply = _transition(session, order, S.ASSIGNED, admin, data, event, f"{order.code} assigned to {rider.name}.")
+    if order.collect_from is not None:
+        place, _, _ = effects.collect_point(session, order, session.get(Merchant, order.merchant_id))
+        reply += f"\nParcel: {'already with them' if place.startswith('you ') else 'to collect from ' + place}."
+        if order.collect_from != orders.AT_OFFICE:
+            reply += f"\nIf it's at the office instead: /assign {order.code} {args[1]} office"
+    if not rider.on_shift:
+        reply += f"\n⚠️ {rider.name} isn't on shift."
+    held, most = orders.jobs_held(session, rider.id), get_settings().max_jobs_per_rider
+    if held > most:
+        reply += f"\n⚠️ {rider.name} now has {held} jobs (usually {most} at most)."
+    return reply
 
 
 def cmd_reschedule(session, admin, args, event):
     _need(args, 1, "/reschedule MNI-0001")
     order = _order(session, args[0])
     return _transition(
-        session, order, S.READY, admin, {}, event, f"{order.code} is back in the queue; riders were offered it."
-    )
+        session, order, S.READY, admin, {}, event,
+        f"{order.code} is back in the queue; riders were offered it."
+        + (" Riders are told to collect it at the office." if order.status in (S.PICKED_UP, S.FAILED) else ""),
+    )  # fmt: skip
 
 
 def cmd_cancel(session, admin, args, event):
     _need(args, 1, "/cancel MNI-0001")
     order = _order(session, args[0])
-    return _transition(session, order, S.CANCELLED, admin, {}, event, f"{order.code} cancelled.")
+    carried = order.status in (S.PICKED_UP, S.FAILED) or order.collect_from is not None
+    used = " The shop's drop stays used." if order.status in (S.PICKED_UP, S.FAILED) else ""
+    note = f" The parcel must go back to the shop.{used}" if carried else ""
+    return _transition(session, order, S.CANCELLED, admin, {}, event, f"{order.code} cancelled.{note}")
 
 
 def cmd_unlock(session, admin, args, event):
@@ -485,8 +509,28 @@ def cmd_rider(session, admin, args, event):
         shifts.end_shift(session, rider, shifts.open_shift(session, rider), event.received_at, "admin",
                          actor="admin", actor_id=admin)  # fmt: skip
         rider.active, rider.bike_id, rider.rotation_group = False, None, None
-        return f"Rider {rider.name} removed (and taken off the roster)."
+        return f"Rider {rider.name} removed (and taken off the roster)." + _release_jobs(session, admin, rider, event)
     raise CommandError(f"usage: {RIDER_USAGE}")
+
+
+def _release_jobs(session, admin, rider: Rider, event) -> str:
+    """A removed rider's jobs: those not collected go back to the other riders. For a parcel they
+    have, the office decides."""
+    q = select(Order).where(Order.rider_id == rider.id, Order.status.in_(shifts.IN_PROGRESS)).order_by(Order.id)
+    back, carrying = [], []
+    for order in session.execute(q).scalars().all():
+        if order.status == S.ASSIGNED:
+            _transition(session, order, S.READY, admin, {}, event, "")
+            back.append(order.code)
+        else:
+            carrying.append(order.code)
+    text = f"\nBack in the queue: {', '.join(back)}." if back else ""
+    if carrying:
+        text += (
+            f"\n⚠️ They still have the parcel(s) for {', '.join(carrying)}. Call them on {local_phone(rider.phone)}, "
+            f"then /assign {carrying[0]} PHONE (add office if the parcel is there)."
+        )
+    return text
 
 
 def _bike(session, code: str) -> Bike:
@@ -805,13 +849,18 @@ def cmd_endshift(session, admin, args, event):
         return f"{rider.name} isn't on shift."
     shifts.end_shift(session, rider, shift, event.received_at, "admin", actor="admin", actor_id=admin)
     box(session).text(rider.phone, "⚪ The office ended your shift.", optional=True)
+    codes = shifts.codes_in_progress(session, rider)
+    jobs = (
+        f"\n⚠️ They still have {', '.join(codes)}. To give one to someone else: /assign {codes[0]} PHONE"
+        if codes else ""
+    )  # fmt: skip
     if shift is not None and shift.bike_id and shifts.holder(session, shift.bike_id) is shift:
         bike = session.get(Bike, shift.bike_id)
         return (
             f"{rider.name}'s shift ended. {bike.code} isn't recorded as handed back: if it's at the office, "
-            f"/bike back {bike.code}. Otherwise the bike alerts start in 15 minutes."
+            f"/bike back {bike.code}. Otherwise the bike alerts start in 15 minutes.{jobs}"
         )
-    return f"{rider.name}'s shift ended."
+    return f"{rider.name}'s shift ended.{jobs}"
 
 
 def cmd_merchants(session, admin, args, event):

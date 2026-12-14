@@ -112,6 +112,9 @@
   dl.facts dd { margin: 0; }
   .two { display: grid; gap: 22px; grid-template-columns: 1fr 1fr; }
   .photos { display: flex; gap: 14px; flex-wrap: wrap; }
+  .thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .thumbs img { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  .photos figure { margin: 0; width: 190px; }
   .photos img { width: 190px; height: 190px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
   /* Maps (Leaflet) keep their layers in their own stacking context, so they never cover the
      top bar or the menu drawer. */
@@ -196,6 +199,8 @@
     .tabs::-webkit-scrollbar { display: none; }
     .tabs a { white-space: nowrap; flex: none; }
     .photos img { width: calc(50% - 7px); height: auto; aspect-ratio: 1; }
+    .photos figure { width: calc(50% - 7px); }
+    .photos figure img { width: 100%; }
     .photos a { display: contents; }
     .map { height: 260px; }
     .leaflet-control-attribution { font-size: 9px; }
@@ -224,6 +229,7 @@
     <a href="/admin" class="{{ 'on' if nav == 'overview' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/></svg><span>Overview</span></a>
     <div class="group">Operations</div>
     <a href="/admin/approvals" class="{{ 'on' if nav == 'approvals' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg><span>Approvals</span></a>
+    <a href="/admin/orders" class="{{ 'on' if nav == 'orders' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span>Deliveries</span></a>
     <a href="/admin/merchants" class="{{ 'on' if nav == 'merchants' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9M3 9h18M3 9v11h18V9M9 20v-6h6v6"/></svg><span>Merchants</span></a>
     <a href="/admin/riders" class="{{ 'on' if nav == 'riders' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-7h5l3 7M10 10l-2-4H5"/></svg><span>Riders</span></a>
     <a href="/admin/map" class="{{ 'on' if nav == 'map' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 1114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Live map</span></a>

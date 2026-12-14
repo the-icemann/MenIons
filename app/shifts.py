@@ -24,7 +24,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import eta
@@ -570,6 +570,10 @@ def can_ride(session: Session, rider: Rider, shift: Shift | None) -> bool:
     return rider.own_bike
 
 
+def hands_full(session: Session, rider: Rider) -> bool:
+    return jobs_in_progress(session, rider) >= get_settings().max_jobs_per_rider
+
+
 def can_get_offers(session: Session, rider: Rider, at: datetime) -> bool:
     """Whether a rider on shift is offered new jobs now."""
     shift = open_shift(session, rider)
@@ -577,7 +581,7 @@ def can_get_offers(session: Session, rider: Rider, at: datetime) -> bool:
         return False
     if away_from_office(session, rider, shift, at) or not can_ride(session, rider, shift):
         return False
-    return not near_shift_end(shift, at)
+    return not near_shift_end(shift, at) and not hands_full(session, rider)
 
 
 def riders_waiting_for(session: Session, bike_id: int, *, besides: int | None = None) -> list[Shift]:
@@ -751,7 +755,7 @@ def return_due(shift: Shift) -> datetime | None:
 
 
 def _finished_after(session: Session, rider: Rider, since: datetime) -> datetime | None:
-    """When the rider finished (delivered, or failed and bringing back) the last of the jobs
+    """When the rider finished (delivered, failed, or the job was taken off them) the last of the jobs
     they already had when `since` came: jobs taken later don't extend anything."""
     under_way = select(OrderEvent.order_id).where(
         OrderEvent.kind == EventKind.TRANSITION,
@@ -761,9 +765,15 @@ def _finished_after(session: Session, rider: Rider, since: datetime) -> datetime
     return session.execute(
         select(func.max(OrderEvent.at)).where(
             OrderEvent.kind == EventKind.TRANSITION,
-            OrderEvent.actor == "rider",
-            OrderEvent.actor_id == str(rider.id),
-            OrderEvent.to_status.in_((OrderStatus.DELIVERED, OrderStatus.FAILED)),
+            or_(
+                and_(
+                    OrderEvent.actor == "rider",
+                    OrderEvent.actor_id == str(rider.id),
+                    OrderEvent.to_status.in_((OrderStatus.DELIVERED, OrderStatus.FAILED)),
+                ),
+                # Cancelled, handed back, or given to another rider.
+                OrderEvent.data["from_rider_id"].astext == str(rider.id),
+            ),
             OrderEvent.at >= since,
             OrderEvent.order_id.in_(under_way),
         )

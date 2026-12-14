@@ -8,6 +8,8 @@ notifications addressed to them are skipped (receipts are still sent).
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,8 +17,8 @@ from app import eta
 from app.bots.common import box, chat_link, local_phone, maps_link, receipt_link
 from app.clock import utcnow
 from app.config import get_settings
-from app.models import AdminAlert, Conversation, Merchant, Order, Receipt, Rider
-from app.orders import SideEffect
+from app.models import AdminAlert, Conversation, Merchant, Order, OrderStatus, Receipt, Rider
+from app.orders import AT_OFFICE, SideEffect, handed_back_by
 from app.plans import priority_riders
 from app.privacy import privacy_link
 from app.receipts import TITLES
@@ -29,12 +31,35 @@ def notify_admins(session: Session, text: str) -> None:
         box(session).text(phone, text)
 
 
-def job_card(order: Order, merchant: Merchant) -> str:
+def job_buttons(order: Order) -> list[tuple[str, str]]:
+    """What the rider of this job can do next."""
+    if order.status == OrderStatus.ASSIGNED:
+        return [(f"pu:{order.id}", "Picked up"), (f"gb:{order.id}", "Can't do it")]
+    return [(f"dl:{order.id}", "Delivered"), (f"fl:{order.id}", "Couldn't deliver")]
+
+
+def collect_point(session: Session, order: Order, merchant: Merchant) -> tuple[str, float | None, float | None]:
+    """Where the rider collects the parcel: (place, lat, lng). The shop, unless it has left it."""
+    if order.collect_from == AT_OFFICE:
+        lat, lng = get_settings().office_pin or (None, None)
+        return "the Menions office", lat, lng
+    if order.collect_from:
+        holder = session.get(Rider, int(order.collect_from.removeprefix("rider:")))
+        if holder.id == order.rider_id:
+            return "you already have the parcel", None, None
+        return f"our rider {holder.name}, {local_phone(holder.phone)} (call them to meet)", None, None
+    return merchant.shop_name, merchant.pickup_lat, merchant.pickup_lng
+
+
+def job_card(session: Session, order: Order, merchant: Merchant) -> str:
+    place, lat, lng = collect_point(session, order, merchant)
+    at_shop = order.collect_from is None
     lines = [
         f"🛵 Job {order.code}",
-        f"Pick up: {merchant.shop_name}, {local_phone(merchant.phone)}",
-        f"   {merchant.pickup_text or ''}".rstrip(),
-        f"   {maps_link(merchant.pickup_lat, merchant.pickup_lng)}",
+        f"Pick up: {place}" + (f", {local_phone(merchant.phone)}" if at_shop else ""),
+        f"   {merchant.pickup_text or ''}".rstrip() if at_shop else "",
+        f"   {maps_link(lat, lng)}",
+        "" if at_shop else f"Sent by: {merchant.shop_name}, {local_phone(merchant.phone)}",
         f"Package: {order.package}",
         f"Deliver to: {order.customer_name}, {local_phone(order.customer_phone)}",
         f"   {order.drop_text or ''}".rstrip(),
@@ -87,13 +112,32 @@ def may_message_customer(session: Session, order: Order) -> bool:
     return wrote is not None and wrote >= order.created_at
 
 
-def _riders_to_offer(session: Session, merchant: Merchant) -> list[Rider]:
+def offer_text(session: Session, order: Order, merchant: Merchant) -> str:
+    place, _, _ = collect_point(session, order, merchant)
+    where = f"{place}, {merchant.pickup_text or ''}" if order.collect_from is None else place
+    return (
+        f"Pick up: {where}\nDeliver: {order.drop_text or maps_link(order.drop_lat, order.drop_lng)}\n"
+        f"Package: {order.package}"
+    )
+
+
+def offer(session: Session, order: Order, merchant: Merchant, at: datetime | None = None) -> list[Rider]:
+    """Offer a waiting job to every rider who can take it, except those who gave it back."""
+    refused = handed_back_by(session, order)
+    riders = [r for r in _riders_to_offer(session, merchant, at) if r.id not in refused]
+    text = f"🆕 Job {order.code}\n{offer_text(session, order, merchant)}\n\nFirst to accept gets it."
+    for r in riders:
+        box(session).buttons(r.phone, text, [(f"acc:{order.id}", "Accept job")], optional=True)
+    return riders
+
+
+def _riders_to_offer(session: Session, merchant: Merchant, at: datetime | None = None) -> list[Rider]:
     """Riders on shift who may take new jobs now (checked in when CHECKIN_MODE=strict, and not
     in the last minutes of a rostered shift). A merchant's priority riders come first, when
     they're on shift: with the rotation, they often aren't."""
     from app import shifts
 
-    now = utcnow()
+    now = at or utcnow()
     riders = [
         r
         for r in session.execute(
@@ -137,37 +181,47 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
                     templates.DELIVERY_LOCATION, order.customer_name, merchant.shop_name, order.code, privacy_link()
                 )
 
-        elif kind == "notify_riders_job_available":
-            riders = _riders_to_offer(session, merchant)
-            text = (
-                f"🆕 Job {order.code}\nPick up: {merchant.shop_name}, {merchant.pickup_text or ''}\n"
-                f"Deliver: {order.drop_text or maps_link(order.drop_lat, order.drop_lng)}\n"
-                f"Package: {order.package}\n\nFirst to accept gets it."
-            )
-            for r in riders:
-                box(session).buttons(r.phone, text, [(f"acc:{order.id}", "Accept job")], optional=True)
-            tell(
-                merchant.phone,
-                f"📍 {order.customer_name} shared their location for {order.code}. Finding a rider…",
-                optional=True,
-            )
+        elif kind in ("notify_riders_job_available", "notify_riders_job_back"):
+            riders = offer(session, order, merchant)
+            if kind == "notify_riders_job_available":
+                news = f"📍 {order.customer_name} shared their location for {order.code}. Finding a rider…"
+            else:
+                news = f"🔄 We're finding another rider for {order.code} to {order.customer_name}."
+            tell(merchant.phone, news, optional=True)
             if not riders:
                 session.add(AdminAlert(kind="no_rider_on_shift", order_id=order.id, data={"order_code": order.code}))
-                notify_admins(
-                    session,
-                    f"⚠️ {order.code} is ready but no rider is on shift. Assign: /assign {order.code} <rider phone>",
-                )
+                on_shift = session.execute(
+                    select(Rider.id).where(Rider.active.is_(True), Rider.on_shift.is_(True)).limit(1)
+                ).scalar()
+                why = "no rider on shift can take it now" if on_shift else "no rider is on shift"
+                notify_admins(session, f"⚠️ {order.code} is ready but {why}. Assign: /assign {order.code} <rider phone>")
 
         elif kind == "notify_rider_assigned":
             if rider:
-                box(session).buttons(rider.phone, job_card(order, merchant), [(f"pu:{order.id}", "Picked up")])
+                box(session).buttons(rider.phone, job_card(session, order, merchant), job_buttons(order))
+
+        elif kind == "notify_rider_job_taken":
+            before = session.get(Rider, effect.rider_id)
+            text = f"🔄 The office took {order.code} off your jobs."
+            if order.collect_from == f"rider:{before.id}" and rider:
+                text += (
+                    f" Please keep the parcel safe and hand it to {rider.name}, {local_phone(rider.phone)}: "
+                    "they'll call you to meet."
+                )
+            elif order.collect_from == AT_OFFICE:
+                text += " If you still have the parcel, bring it to the office."
+            else:
+                text += " You don't need to collect it."
+            tell(before.phone, text)
 
         elif kind == "notify_merchant_rider_assigned":
             if rider:
+                who = f"{rider.name} ({local_phone(rider.phone)})"
                 tell(
                     merchant.phone,
-                    f"🛵 {rider.name} ({local_phone(rider.phone)}) is coming to pick up {order.code} "
-                    f"for {order.customer_name}.",
+                    f"🛵 {who} is coming to pick up {order.code} for {order.customer_name}."
+                    if order.collect_from is None
+                    else f"🔄 {who} is now delivering {order.code} to {order.customer_name}.",
                     optional=True,
                 )
 

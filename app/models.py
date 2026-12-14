@@ -432,6 +432,9 @@ class Order(Base):
     # so we don't write first; the shop sends them our link and they write to us.
     customer_agreed_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     status: Mapped[str] = mapped_column(String(16), index=True)
+    # Where the rider collects the parcel once it has left the shop: "office", or "rider:<id>" when
+    # the job was taken from a rider who already had it. NULL: at the shop, or on its way.
+    collect_from: Mapped[str | None] = mapped_column(String(24))
     drop_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Which drop it used: "plan" or "bonus" (a thank-you drop). NULL when it holds none.
     drop_kind: Mapped[str | None] = mapped_column(String(8))
@@ -471,6 +474,7 @@ class Media(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     kind: Mapped[str] = mapped_column(String(16))
+    rider_id: Mapped[int | None] = mapped_column(ForeignKey("riders.id"))  # who took it
     url: Mapped[str] = mapped_column(Text)
     at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
 

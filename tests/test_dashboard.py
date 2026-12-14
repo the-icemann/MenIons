@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import messaging, plans
+from app import messaging, orders, plans
 from app.clock import utcnow
 from app.config import get_settings
 from app.dashboard import auth, totp
@@ -18,13 +18,18 @@ from app.models import (
     AdminEvent,
     AdminSession,
     AdminUser,
+    Bike,
+    BikeCheck,
+    BikePhoto,
     CheckIn,
     Deposit,
+    Media,
     MerchantStatus,
+    OrderStatus,
     RiderApplication,
     Shift,
 )
-from tests.conftest import make_merchant, make_rider, phone
+from tests.conftest import T0, advance, book, make_merchant, make_rider, phone
 from tests.test_billing import fake_provider  # noqa: F401 - autouse fixture
 
 EMAIL = "boss@menions.test"
@@ -75,7 +80,7 @@ def test_totp_matches_the_rfc_6238_example():
 
 
 def test_every_page_needs_sign_in(web):
-    for path in ("/admin", "/admin/merchants", "/admin/riders/1", "/admin/map.json", "/admin/payments"):
+    for path in ("/admin", "/admin/orders", "/admin/orders/1", "/admin/orders/1/photos/1", "/admin/bike-photos/1", "/admin/merchants", "/admin/riders/1", "/admin/map.json", "/admin/payments"):
         response = web.get(path, follow_redirects=False)
         assert response.status_code == 303 and response.headers["location"] == "/admin/login", path
     assert "Sign in with Google" in web.get("/admin/login").text
@@ -251,7 +256,7 @@ def _admin_routes():
             if (method, route.path) not in SIGN_IN_ROUTES:
                 yield method, route.path.replace("{merchant_id}", "1").replace("{rider_id}", "1").replace(
                     "{app_id}", "1").replace("{index}", "0").replace("{kind}", "permit").replace("{action}", "approve").replace(
-                    "{request_id}", "1")
+                    "{request_id}", "1").replace("{order_id}", "1").replace("{media_id}", "1").replace("{photo_id}", "1")
 
 
 def test_the_route_list_is_complete():
@@ -604,3 +609,70 @@ def test_whatsapp_errors_are_explained_and_folded(web, session):
     assert page.count("WhatsApp refused a message") == 2 and "×3" in page and "error 131031" in page
     assert "Business Account locked" in page and "WhatsApp Manager" in page and "Account has been locked" in page
     assert "wamid" not in page and "&#39;code&#39;" not in page  # no raw dict
+
+
+# --- Deliveries and photos ---------------------------------------------------------------------
+
+
+def _saved(tmp_path, monkeypatch, name="p.jpg"):
+    monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
+    path = tmp_path / name
+    path.write_bytes(b"jpeg bytes")
+    return str(path)
+
+
+def test_a_delivery_shows_its_photos_and_everything_that_happened(web, session, tmp_path, monkeypatch):
+    signed_in(web, session)
+    shop, musa, okello = make_merchant(session), make_rider(session), make_rider(session, name="Okello P")
+    order = advance(session, book(session, shop), musa, OrderStatus.PICKED_UP)
+    orders.transition(session, order, "ASSIGNED", "admin", "+256799999001", {"rider_id": okello.id})
+    photo = Media(order_id=order.id, kind="pickup", rider_id=musa.id, url=_saved(tmp_path, monkeypatch), at=T0)
+    session.add(photo)
+    session.flush()
+
+    listing = web.get("/admin/orders").text
+    assert order.code in listing and shop.shop_name in listing and "Okello P" in listing
+    assert order.code in web.get(f"/admin/orders?q={order.code.lower()}").text
+    assert order.code in web.get(f"/admin/orders?q={order.customer_phone}").text
+    assert order.code not in web.get("/admin/orders?status=DELIVERED").text
+    assert "No deliveries found" in web.get("/admin/orders?q=nonsense").text
+
+    page = web.get(f"/admin/orders/{order.id}").text
+    assert f"/admin/orders/{order.id}/photos/{photo.id}" in page
+    assert "Given to Okello P" in page and "taken from Musa K" in page and "Parcel is with" in page
+    assert f">{order.drop_code}<" not in page  # the customer's code is nobody else's business
+    assert web.get(f"/admin/orders/{order.id}/photos/{photo.id}").content == b"jpeg bytes"
+    other = book(session, shop)
+    assert web.get(f"/admin/orders/{other.id}/photos/{photo.id}").status_code == 404
+    assert web.get("/admin/orders/999999").status_code == 404
+
+
+def test_a_photo_that_failed_to_download_is_fetched_when_opened(web, session, tmp_path, monkeypatch, fake_provider):  # noqa: F811, E501
+    fake_provider.media.update({"123": b"one", "456": b"two"})
+    signed_in(web, session)
+    monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
+    shop = make_merchant(session)
+    shop.sample_photos = ["whatsapp-media:123"]
+    order = book(session, shop)
+    photo = Media(order_id=order.id, kind="pickup", url="whatsapp-media:456", at=T0)
+    session.add(photo)
+    session.flush()
+    assert web.get(f"/admin/merchants/{shop.id}/photos/0").status_code == 200
+    assert web.get(f"/admin/orders/{order.id}/photos/{photo.id}").status_code == 200
+    assert photo.url.startswith(str(tmp_path)) and shop.sample_photos[0].startswith(str(tmp_path))
+
+
+def test_the_rider_page_shows_bike_photos(web, session, tmp_path, monkeypatch):
+    signed_in(web, session)
+    rider, bike = make_rider(session), Bike(code="EV-01")
+    session.add(bike)
+    session.flush()
+    check = BikeCheck(bike_id=bike.id, rider_id=rider.id, kind="problem", at=T0, ok=False, note="Left mirror broken")
+    session.add(check)
+    session.flush()
+    photo = BikePhoto(bike_check_id=check.id, url=_saved(tmp_path, monkeypatch), at=T0)
+    session.add(photo)
+    session.flush()
+    page = web.get(f"/admin/riders/{rider.id}").text
+    assert "Left mirror broken" in page and f"/admin/bike-photos/{photo.id}" in page
+    assert web.get(f"/admin/bike-photos/{photo.id}").content == b"jpeg bytes"

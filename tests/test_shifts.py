@@ -723,6 +723,8 @@ def _deliver_by_bot(session, rider, order, at):
     """Pickup and delivery through the rider bot, as the rider would."""
     tap(session, rider.phone, f"pu:{order.id}", at)
     photo(session, rider.phone, at)
+    photo(session, rider.phone, at)
+    tap(session, rider.phone, "r:parcel_done", at)
     tap(session, rider.phone, f"dl:{order.id}", at)
     photo(session, rider.phone, at)
     return say(session, rider.phone, order.drop_code, at)

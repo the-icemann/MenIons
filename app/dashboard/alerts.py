@@ -95,6 +95,11 @@ def _card(a: AdminAlert) -> Card:
                     order)  # fmt: skip
     if kind == "no_rider_on_shift":
         return card("warn", "No rider on shift", "An order is ready but no rider could be offered it.", order)
+    if kind == "job_stuck":
+        what = {"READY": "No rider has taken it", "ASSIGNED": "The rider hasn't collected it"}.get(
+            d.get("status"), "The rider hasn't delivered it"
+        )
+        return card("warn", "Job not moving", f"{what} after {d.get('minutes', '?')} minutes.", order)
     if kind == "efris_overdue":
         return card("warn", "URA e-receipt overdue", "Issue it on URA's portal, then send /fdn.",
                     str(d.get("reference") or ""))  # fmt: skip

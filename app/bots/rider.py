@@ -10,12 +10,12 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import eta, orders, shifts
 from app.bots import effects
-from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, maps_link, short, step_of, text_of
+from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, short, step_of, text_of
 from app.clock import kampala_date
 from app.config import get_settings
 from app.events import InboundEvent, MediaReceived
@@ -25,6 +25,15 @@ from app.orders import DropCodeRejected, InvalidTransition, TransitionConditionF
 from app.privacy import privacy_link
 
 S = OrderStatus
+# Photos of the parcel as the rider collects it: the record of what it was and its condition.
+MIN_PICKUP_PHOTOS = 2
+MAX_PICKUP_PHOTOS = 5
+HAND_BACK_REASONS = [
+    ("bike", "Problem with the bike"),
+    ("shop_not_ready", "Shop closed or not ready"),
+    ("too_far", "Too far or no time"),
+    ("other", "Other reason"),
+]
 FAIL_REASONS = [
     ("unreachable", "Customer unreachable"),
     ("refused", "Customer refused"),
@@ -120,13 +129,12 @@ def _no_jobs_reason(session: Session, rider: Rider, at) -> str:
             return f"🛵 Check {bike} over first: tap *Bike is fine* or *Report a problem*."
     elif not rider.own_bike:
         return "🛵 You have no bike for this shift, so no jobs yet. Please call the office."
+    if shifts.hands_full(session, rider):
+        return (
+            f"You have {shifts.jobs_in_progress(session, rider)} jobs, the most you can hold at once. "
+            "Finish one first (tap *My jobs*)."
+        )
     return "Your shift is nearly over, so no new jobs. Finish what you have."
-
-
-def _next_buttons(order: Order) -> list[tuple[str, str]]:
-    if order.status == S.ASSIGNED:
-        return [(f"pu:{order.id}", "Picked up")]
-    return [(f"dl:{order.id}", "Delivered"), (f"fl:{order.id}", "Couldn't deliver")]
 
 
 def _my_jobs(session: Session, conversation: Conversation, rider: Rider) -> None:
@@ -143,9 +151,9 @@ def _my_jobs(session: Session, conversation: Conversation, rider: Rider) -> None
         show_menu(session, conversation, rider, "You have no jobs in progress.")
         return
     clear(conversation)
-    for order in mine[:5]:
+    for order in mine[:10]:
         merchant = session.get(Merchant, order.merchant_id)
-        box(session).buttons(conversation.phone, effects.job_card(order, merchant), _next_buttons(order))
+        box(session).buttons(conversation.phone, effects.job_card(session, order, merchant), effects.job_buttons(order))
 
 
 def _accept(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, raw_id: str) -> None:
@@ -158,13 +166,75 @@ def _accept(session: Session, event: InboundEvent, conversation: Conversation, r
         return
     try:
         side_effects = orders.transition(session, order, S.ASSIGNED, "rider", rider.id, at=event.received_at)
-    except (InvalidTransition, TransitionConditionFailed):
+    except (InvalidTransition, TransitionConditionFailed) as exc:
+        if getattr(exc, "reason", "") == "too_many_jobs":
+            show_menu(session, conversation, rider, _no_jobs_reason(session, rider, event.received_at))
+            return
         taken = "you" if order.rider_id == rider.id else "another rider"
         show_menu(session, conversation, rider, f"{order.code} was already taken by {taken}.")
         return
     clear(conversation)
     # notify_rider_assigned sends this rider the job card with the next button.
     effects.run(session, side_effects)
+
+
+def _hand_back(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, choice: str) -> None:
+    """"Can't do it", before collecting the parcel: the job goes back to the other riders."""
+    _, raw_id, reason = (choice.split(":") + ["", ""])[:3]
+    order = _my_order(session, rider, raw_id)
+    if order is None:
+        show_menu(session, conversation, rider)
+        return
+    if order.status != S.ASSIGNED:
+        show_menu(session, conversation, rider, f"You already have the parcel for {order.code}. If you can't deliver "
+                                                "it, tap *My jobs* → *Couldn't deliver*, or call the office.")  # fmt: skip
+        return
+    if choice.startswith("gb:"):
+        rows = [{"id": f"gr:{order.id}:{key}", "title": title} for key, title in HAND_BACK_REASONS]
+        box(session).list(rider.phone, f"Why can't you do {order.code}? We'll give it to another rider.",
+                          "Choose reason", [{"title": "Reason", "rows": rows}])  # fmt: skip
+        return
+    try:
+        side_effects = orders.transition(session, order, S.READY, "rider", rider.id, {"reason": reason},
+                                         at=event.received_at)  # fmt: skip
+    except (InvalidTransition, TransitionConditionFailed):
+        show_menu(session, conversation, rider)
+        return
+    why = dict(HAND_BACK_REASONS)[reason].lower()
+    effects.notify_admins(session, f"↩️ {rider.name} gave back {order.code}: {why}. It's been offered to other riders.")
+    show_menu(session, conversation, rider, f"OK, {order.code} is no longer yours."
+              + (" Report the problem with the bike too." if reason == "bike" else ""))  # fmt: skip
+    effects.run(session, side_effects, actor_phone=rider.phone)
+
+
+def _save_photo(session: Session, event: MediaReceived, order: Order, rider: Rider, kind: str) -> None:
+    url = save_media(event.media_id, f"{order.code}-{kind}-{event.provider_message_id or ''}"[:120])
+    session.add(Media(order_id=order.id, kind=kind, rider_id=rider.id, url=url, at=event.received_at))
+    session.flush()
+
+
+def _pickup_photos(session: Session, order: Order) -> int:
+    """Pickup photos by the rider who has the job now (an earlier rider's don't count)."""
+    return session.execute(
+        select(func.count(Media.id)).where(
+            Media.order_id == order.id, Media.kind == "pickup", Media.rider_id == order.rider_id
+        )
+    ).scalar_one()
+
+
+def _collected(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, order: Order) -> None:
+    try:
+        side_effects = orders.transition(session, order, S.PICKED_UP, "rider", rider.id, at=event.received_at)
+    except (InvalidTransition, TransitionConditionFailed):
+        show_menu(session, conversation, rider, f"{order.code} can't be marked picked up now.")
+        return
+    clear(conversation)
+    box(session).buttons(
+        rider.phone,
+        f"✅ {order.code} picked up. Deliver to {order.customer_name}, {local_phone(order.customer_phone)}.",
+        effects.job_buttons(order),
+    )
+    effects.run(session, side_effects, actor_phone=rider.phone)
 
 
 def _photo_step(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, step: str) -> None:
@@ -174,26 +244,22 @@ def _photo_step(session: Session, event: InboundEvent, conversation: Conversatio
         show_menu(session, conversation, rider)
         return
     kind = "pickup" if step == "r:pickup_photo" else "delivery"
+    if kind == "pickup" and choice_of(event) == "r:parcel_done" and _pickup_photos(session, order) >= MIN_PICKUP_PHOTOS:
+        _collected(session, event, conversation, rider, order)
+        return
     if not (isinstance(event, MediaReceived) and event.kind == "image"):
         out.text(phone, f"Please send a *photo* of the parcel for {order.code} (📎 or 📷).")
         return
-    url = save_media(event.media_id, f"{order.code}-{kind}-{event.provider_message_id or ''}"[:120])
-    session.add(Media(order_id=order.id, kind=kind, url=url, at=event.received_at))
-    session.flush()
-
+    _save_photo(session, event, order, rider, kind)
     if kind == "pickup":
-        try:
-            side_effects = orders.transition(session, order, S.PICKED_UP, "rider", rider.id, at=event.received_at)
-        except (InvalidTransition, TransitionConditionFailed):
-            show_menu(session, conversation, rider, f"{order.code} can't be marked picked up now.")
-            return
-        clear(conversation)
-        out.buttons(
-            phone,
-            f"✅ {order.code} picked up. Deliver to {order.customer_name}, {local_phone(order.customer_phone)}.",
-            _next_buttons(order),
-        )
-        effects.run(session, side_effects, actor_phone=phone)
+        count = _pickup_photos(session, order)
+        if count < MIN_PICKUP_PHOTOS:
+            out.text(phone, f"📷 Photo {count} saved. Send {MIN_PICKUP_PHOTOS - count} more, from another side.")
+        elif count < MAX_PICKUP_PHOTOS:
+            out.buttons(phone, f"📷 {count} photos saved. Send more (inside the bag, any damage), or tap *Done* to "
+                               f"mark {order.code} as picked up.", [("r:parcel_done", "Done")])  # fmt: skip
+        else:
+            _collected(session, event, conversation, rider, order)
     else:
         go(conversation, "r:code", order_id=order.id)
         out.text(
@@ -206,6 +272,10 @@ def _code_step(session: Session, event: InboundEvent, conversation: Conversation
     order = _my_order(session, rider, str(ctx(conversation).get("order_id", "")))
     if order is None:
         show_menu(session, conversation, rider)
+        return
+    if isinstance(event, MediaReceived) and event.kind == "image":
+        _save_photo(session, event, order, rider, "delivery")
+        out.text(phone, f"📷 Saved. Now type {order.customer_name}'s 4-digit delivery code.")
         return
     code = text_of(event).replace(" ", "")
     if not (code.isdigit() and len(code) == 4):
@@ -248,16 +318,17 @@ def _code_step(session: Session, event: InboundEvent, conversation: Conversation
     _after_delivery(session, rider, order, event.received_at, failed=False)
 
 
-def _nearest_ready(session: Session, after: Order) -> Order | None:
+def _nearest_ready(session: Session, rider: Rider, after: Order) -> Order | None:
     """The waiting job whose pickup is nearest to where `after` was delivered."""
     ready = session.execute(select(Order).where(Order.status == S.READY).order_by(Order.id).limit(500)).scalars().all()
 
     def distance(order: Order) -> float:
-        shop = session.get(Merchant, order.merchant_id)
-        if None in (after.drop_lat, after.drop_lng, shop.pickup_lat, shop.pickup_lng):
+        _, lat, lng = effects.collect_point(session, order, session.get(Merchant, order.merchant_id))
+        if None in (after.drop_lat, after.drop_lng, lat, lng):
             return float("inf")
-        return eta.distance_km(after.drop_lat, after.drop_lng, shop.pickup_lat, shop.pickup_lng)
+        return eta.distance_km(after.drop_lat, after.drop_lng, lat, lng)
 
+    ready = [o for o in ready if rider.id not in orders.handed_back_by(session, o)]
     return min(ready, key=distance, default=None)
 
 
@@ -290,16 +361,17 @@ def _after_delivery(session: Session, rider: Rider, order: Order, at, *, failed:
                 + (f" Bring {bike} back to the office at {shifts.local_time(shift.scheduled_end)}." if bike else ""),
             )
         return
-    nxt = _nearest_ready(session, order)
+    nxt = _nearest_ready(session, rider, order)
     if nxt is None:
         out.text(rider.phone, "No jobs waiting right now. We'll message you when one comes in.")
         return
     shop = session.get(Merchant, nxt.merchant_id)
-    located = None not in (order.drop_lat, order.drop_lng, shop.pickup_lat, shop.pickup_lng)
+    _, lat, lng = effects.collect_point(session, nxt, shop)
+    located = None not in (order.drop_lat, order.drop_lng, lat, lng)
     out.buttons(
         rider.phone,
-        f"➡️ Next job{' nearby' if located else ''}: {nxt.code}\nPick up: {shop.shop_name}, {shop.pickup_text or ''}\n"
-        f"Deliver: {nxt.drop_text or maps_link(nxt.drop_lat, nxt.drop_lng)}\nPackage: {nxt.package}",
+        f"➡️ Next job{' nearby' if located else ''}: {nxt.code}\n"
+        + effects.offer_text(session, nxt, shop),
         [(f"acc:{nxt.id}", "Accept job")],
     )
 
@@ -571,6 +643,9 @@ def _bike_check(session: Session, event: InboundEvent, conversation: Conversatio
             return
         shifts.record_receive(session, rider, shift, event.received_at, ok=True, note=None, photos=[])
         show_menu(session, conversation, rider, "👍 Noted: the bike is fine.")
+        waiting = session.execute(select(Order.id).where(Order.status == S.READY).limit(1)).scalar()
+        if waiting is not None and shifts.can_get_offers(session, rider, event.received_at):
+            _available(session, conversation, rider)  # jobs that came in before they started
         return
     go(conversation, "r:bike_problem", photos=[])
     box(session).text(rider.phone, "If anyone is hurt, get help first and call the office.\n\n"
@@ -604,7 +679,7 @@ def _bike_problem(session: Session, event: InboundEvent, conversation: Conversat
         f"{'at the start of' if at_start else 'during'} their shift: "
         f"\"{note[:300]}\" ({len(photos)} photo(s)). "
         + (f"Last handed back by {by}." if at_start else f"Call them: {local_phone(rider.phone)}.")
-        + (f"\nJobs in progress: {', '.join(busy)}." if busy else "")
+        + (f"\nJobs in progress: {', '.join(busy)}. To give one to someone else: /assign {busy[0]} PHONE" if busy else "")
         + "\nNo new jobs on it until they say it's safe to ride.",
     )
     go(conversation, "r:bike_safe")
@@ -721,12 +796,19 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
             return
         if choice.startswith("pu:"):
             go(conversation, "r:pickup_photo", order_id=order.id)
-            box(session).text(phone, f"📷 Send a photo of the parcel for {order.code} as you collect it.")
+            box(session).text(
+                phone,
+                f"📷 Before you leave, send at least {MIN_PICKUP_PHOTOS} photos of the parcel for {order.code}: the "
+                "front and another side. Show any damage. They're our record of what you collected.",
+            )
         else:
             go(conversation, "r:delivery_photo", order_id=order.id)
             box(session).text(
                 phone, f"📷 Send a photo of the parcel at {order.customer_name}'s, before you hand it over."
             )
+        return
+    if choice.startswith(("gb:", "gr:")):
+        _hand_back(session, event, conversation, rider, choice)
         return
     if choice.startswith(("fl:", "fr:")):
         _fail(session, event, conversation, rider, choice)
