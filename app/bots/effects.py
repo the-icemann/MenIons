@@ -15,7 +15,7 @@ from app import eta
 from app.bots.common import box, chat_link, local_phone, maps_link, receipt_link
 from app.clock import utcnow
 from app.config import get_settings
-from app.models import AdminAlert, Merchant, Order, Receipt, Rider
+from app.models import AdminAlert, Conversation, Merchant, Order, Receipt, Rider
 from app.orders import SideEffect
 from app.plans import priority_riders
 from app.privacy import privacy_link
@@ -69,10 +69,22 @@ def booking_link_message(order: Order) -> str:
         how = f"Send your customer this link. It opens WhatsApp with a message to us:\n{link}"
     else:
         how = f"Ask your customer to send *{order.code}* to this WhatsApp number."
-    return (
-        f"{how}\n\nWhen they share their location we'll get a rider. "
-        "If we can already reach them on WhatsApp, we've asked them too."
-    )
+    if order.customer_agreed_at is not None:
+        also = "If we can already reach them on WhatsApp, we've asked them too."
+    else:
+        also = "We won't message them until they write to us, so please send it now."
+    return f"{how}\n\nWhen they share their location we'll get a rider. {also}"
+
+
+def may_message_customer(session: Session, order: Order) -> bool:
+    """WhatsApp's rules: only write to someone who agreed to it. Either the shop told us this
+    customer agreed, or they have written to us themselves since the booking."""
+    if order.customer_agreed_at is not None:
+        return True
+    wrote = session.execute(
+        select(Conversation.last_inbound_at).where(Conversation.phone == order.customer_phone)
+    ).scalar()
+    return wrote is not None and wrote >= order.created_at
 
 
 def _riders_to_offer(session: Session, merchant: Merchant) -> list[Rider]:
@@ -118,7 +130,7 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
 
         elif kind == "notify_customer_booked":
             # Usually outside the 24-hour window: the merchant also gets a link to pass on.
-            if order.customer_phone != actor_phone:
+            if order.customer_phone != actor_phone and may_message_customer(session, order):
                 box(session).location_request(
                     order.customer_phone, customer_location_request(order, merchant), optional=True
                 ).use_template(
@@ -191,6 +203,8 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
                 (order.customer_phone, f"from {merchant.shop_name}"),
                 (merchant.phone, f"for {order.customer_name}"),
             ):
+                if phone == order.customer_phone and not may_message_customer(session, order):
+                    continue
                 tell(
                     phone,
                     f"Order {order.code} {whose} was cancelled.",

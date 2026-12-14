@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import billing, merchants, orders, payments, plans
@@ -654,11 +654,34 @@ def _from_contact(event: InboundEvent) -> tuple[str, str | None] | None:
 
 
 def _ask_package(session: Session, conversation: Conversation, name: str, customer_phone: str) -> None:
-    go(conversation, "book:package", name=name, phone=customer_phone)
+    go(conversation, "book:package", name=name, phone=customer_phone, agreed_at=None)
     box(session).text(
         conversation.phone,
         f"👤 {name}, {local_phone(customer_phone)}\n\nWhat are you sending? (for example: _2 dresses in a black bag_)",
     )
+
+
+def _agreed_before(session: Session, merchant: Merchant, customer_phone: str) -> datetime | None:
+    """When this shop told us this customer agreed to our messages, so we ask only once."""
+    return session.execute(
+        select(func.min(Order.customer_agreed_at)).where(
+            Order.merchant_id == merchant.id, Order.customer_phone == customer_phone
+        )
+    ).scalar()
+
+
+def _ask_agreed(session: Session, conversation: Conversation) -> None:
+    box(session).buttons(
+        conversation.phone,
+        f"Has {ctx(conversation)['name']} agreed to get WhatsApp messages from Menions about their deliveries?\n\n"
+        "Please say yes only if they told you so. If not, you can still book: we'll give you a link to send them.",
+        [("agreed:yes", "Yes, they agreed"), ("agreed:no", "Not yet"), ("m:menu", "Cancel")],
+    )
+
+
+def _show_summary(session: Session, conversation: Conversation, merchant: Merchant) -> None:
+    box(session).buttons(conversation.phone, _booking_summary(ctx(conversation), merchant, _now(conversation)),
+                         [("book:yes", "Confirm"), ("book:redo", "Start again"), ("m:menu", "Cancel")])  # fmt: skip
 
 
 def _booking_summary(c: dict, merchant: Merchant, at: datetime | None = None) -> str:
@@ -670,7 +693,8 @@ def _booking_summary(c: dict, merchant: Merchant, at: datetime | None = None) ->
         "Please check this booking:\n"
         f"Customer: {c['name']}, {local_phone(c['phone'])}\n"
         f"Package: {c['package']}\n"
-        f"Notes: {c.get('notes') or 'none'}\n\n"
+        f"Notes: {c.get('notes') or 'none'}\n"
+        f"Agreed to our messages: {'yes' if c.get('agreed_at') else 'not yet'}\n\n"
         f"{uses}"
     )
 
@@ -729,9 +753,20 @@ def _booking_step(
         if choice != "notes:none" and not text:
             out.buttons(phone, "Type a note, or tap *No notes*.", [("notes:none", "No notes")])
             return
-        go(conversation, "book:confirm", notes=notes)
-        out.buttons(phone, _booking_summary(ctx(conversation), merchant, _now(conversation)),
-                    [("book:yes", "Confirm"), ("book:redo", "Start again"), ("m:menu", "Cancel")])  # fmt: skip
+        before = _agreed_before(session, merchant, ctx(conversation)["phone"])
+        if before is None:
+            go(conversation, "book:agreed", notes=notes)
+            _ask_agreed(session, conversation)
+            return
+        go(conversation, "book:confirm", notes=notes, agreed_at=before.isoformat())
+        _show_summary(session, conversation, merchant)
+    elif step == "book:agreed":
+        if choice not in ("agreed:yes", "agreed:no"):
+            _ask_agreed(session, conversation)
+            return
+        agreed_at = event.received_at.isoformat() if choice == "agreed:yes" else None
+        go(conversation, "book:confirm", agreed_at=agreed_at)
+        _show_summary(session, conversation, merchant)
     elif step == "book:confirm":
         if choice == "book:redo":
             _start_booking(session, conversation, merchant)
@@ -748,6 +783,7 @@ def _booking_step(
             order, side_effects = orders.create_order(
                 session, merchant, customer_name=c["name"], customer_phone=c["phone"], package=c["package"],
                 notes=c.get("notes"), at=event.received_at,
+                customer_agreed_at=datetime.fromisoformat(c["agreed_at"]) if c.get("agreed_at") else None,
             )  # fmt: skip
         except TransitionConditionFailed as exc:
             clear(conversation)

@@ -63,7 +63,7 @@ def _filled(items):
 
 def test_order_messages_carry_their_template(session):
     merchant, rider = make_merchant(session), make_rider(session)
-    order = book(session, merchant)
+    order = book(session, merchant, customer_agreed_at=T0)
     receipt = session.execute(select(Receipt).where(Receipt.order_id == order.id)).scalars().first()
     effects.run(
         session,

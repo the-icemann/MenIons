@@ -183,6 +183,8 @@ def test_from_first_hello_to_delivered(session):
     out = say(session, shop, "2 dresses in a black bag")
     assert "notes" in body(out) and "cash" not in body(out).lower()  # we only deliver; no money step
     out = tap(session, shop, "notes:none")
+    assert "agreed to get WhatsApp messages" in body(out) and ("agreed:yes", "Yes, they agreed") in buttons(out, shop)
+    out = tap(session, shop, "agreed:yes")
     assert "1 of your 28 drops" in body(out) and "UGX" not in body(out)
     out = tap(session, shop, "book:yes")
     order = session.execute(select(Order).where(Order.merchant_id == merchant.id)).scalar_one()
