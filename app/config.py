@@ -105,6 +105,13 @@ class Settings(BaseSettings):
     shift_idle_hours: float = 2
     # No new job offers to a rostered rider this close to the end of their shift.
     shift_last_offer_minutes: int = 30
+    # The most jobs a rider may hold at once (accepted and not finished). The office can give more.
+    max_jobs_per_rider: int = 3
+    # Jobs that aren't moving: minutes before the office is told (0: never). Waiting for a rider,
+    # accepted but not collected, collected but not delivered.
+    job_unaccepted_minutes: int = 15
+    job_pickup_minutes: int = 45
+    job_delivery_minutes: int = 90
     # During a shift, a new location link is sent this often (a link reads the location once, when
     # it's opened). Not while the rider has a job in progress. 0 turns it off.
     shift_location_minutes: int = 120
@@ -210,6 +217,8 @@ class Settings(BaseSettings):
             _ = self.office_pin
         except ValueError:
             problems.append('OFFICE_LOCATION must be "latitude,longitude", like 0.2986,32.5926')
+        if self.max_jobs_per_rider < 1:
+            problems.append("MAX_JOBS_PER_RIDER must be at least 1")
         if self.shift_idle_hours <= 0:
             problems.append("SHIFT_IDLE_HOURS must be more than 0")
         if bool(self.google_client_id) != bool(self.google_client_secret):

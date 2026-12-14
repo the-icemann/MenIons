@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app import plans, receipts
 from app.clock import utcnow
+from app.config import get_settings
 from app.models import (
     Actor,
     AdminAlert,
@@ -45,11 +46,22 @@ TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {
     (S.PICKED_UP, S.DELIVERED): frozenset({A.RIDER}),
     (S.PICKED_UP, S.FAILED): frozenset({A.RIDER}),
     (S.FAILED, S.READY): frozenset({A.ADMIN}),
+    # A rider gives a job back before collecting it; the office can take it back, or give it to
+    # another rider, at any stage.
+    (S.ASSIGNED, S.READY): frozenset({A.RIDER, A.ADMIN}),
+    (S.PICKED_UP, S.READY): frozenset({A.ADMIN}),
+    (S.ASSIGNED, S.ASSIGNED): frozenset({A.ADMIN}),
+    (S.PICKED_UP, S.ASSIGNED): frozenset({A.ADMIN}),
+    (S.FAILED, S.ASSIGNED): frozenset({A.ADMIN}),
     (S.BOOKED, S.CANCELLED): frozenset({A.MERCHANT, A.ADMIN}),
     (S.READY, S.CANCELLED): frozenset({A.MERCHANT, A.ADMIN}),
     (S.ASSIGNED, S.CANCELLED): frozenset({A.MERCHANT, A.ADMIN}),
+    (S.PICKED_UP, S.CANCELLED): frozenset({A.ADMIN}),
+    (S.FAILED, S.CANCELLED): frozenset({A.ADMIN}),
 }
 
+HAND_BACK_REASONS = frozenset({"bike", "shop_not_ready", "too_far", "other"})
+AT_OFFICE = "office"
 FAIL_REASONS = frozenset({"unreachable", "refused", "wrong_address", "other"})
 MAX_DROP_CODE_ATTEMPTS = 3
 
@@ -82,6 +94,7 @@ class SideEffect:
     kind: str
     order_id: int
     receipt_id: int | None = None
+    rider_id: int | None = None  # the rider who had the job before
 
 
 def _lock(session: Session, model, row_id: int):
@@ -117,7 +130,9 @@ def _record(
     )
 
 
-def _effects(order: Order, to_status: str, issued: list) -> list[SideEffect]:
+def _effects(
+    order: Order, to_status: str, issued: list, from_status: str | None = None, taken_from: int | None = None
+) -> list[SideEffect]:
     names = {
         S.BOOKED: ["notify_customer_booked"],
         S.READY: ["notify_riders_job_available"],
@@ -127,7 +142,11 @@ def _effects(order: Order, to_status: str, issued: list) -> list[SideEffect]:
         S.FAILED: ["notify_admin_delivery_failed"],
         S.CANCELLED: ["notify_order_cancelled"],
     }[S(to_status)]
+    if to_status == S.READY and from_status != S.BOOKED:
+        names = ["notify_riders_job_back"]
     effects = [SideEffect(name, order.id) for name in names]
+    if taken_from is not None:
+        effects.insert(0, SideEffect("notify_rider_job_taken", order.id, rider_id=taken_from))
     effects += [SideEffect("send_receipt", order.id, receipt.id) for receipt in issued]
     return effects
 
@@ -189,6 +208,24 @@ def create_order(
         issued = receipts.issue_for_transition(session, order, S.BOOKED, at, {})
         session.flush()
     return order, _effects(order, S.BOOKED, issued)
+
+
+def jobs_held(session: Session, rider_id: int) -> int:
+    """Jobs the rider has accepted and not finished."""
+    return session.execute(
+        select(func.count(Order.id)).where(Order.rider_id == rider_id, Order.status.in_((S.ASSIGNED, S.PICKED_UP)))
+    ).scalar_one()
+
+
+def handed_back_by(session: Session, order: Order) -> set[int]:
+    """Riders who gave this job back: it isn't offered to them again."""
+    rows = session.execute(
+        select(OrderEvent.actor_id).where(
+            OrderEvent.order_id == order.id, OrderEvent.kind == EventKind.TRANSITION, OrderEvent.actor == A.RIDER,
+            OrderEvent.from_status == S.ASSIGNED, OrderEvent.to_status == S.READY,
+        )
+    ).scalars()  # fmt: skip
+    return {int(r) for r in rows if r}
 
 
 def _require_assigned_rider(order: Order, actor: str, actor_id: Any) -> None:
@@ -256,7 +293,9 @@ def transition(
     """Move an order to `to_status`. The only way to change orders.status after booking.
 
     actor_id: the merchant's or rider's id, or the admin's identifier.
-    data: READY -> ASSIGNED by an admin needs {"rider_id": ...};
+    data: to ASSIGNED by an admin needs {"rider_id": ...}, and may say where the parcel is with
+          {"collect_from": "office"};
+          ASSIGNED -> READY by the rider needs {"reason": one of HAND_BACK_REASONS};
           PICKED_UP -> DELIVERED needs {"drop_code": "1234"};
           PICKED_UP -> FAILED needs {"reason": one of FAIL_REASONS}.
 
@@ -287,27 +326,54 @@ def transition(
             raise TransitionConditionFailed("delivery_photo_missing")
         _check_drop_code(session, order, data.pop("drop_code", None), actor, actor_id, at)
 
+    previous = order.rider_id if from_status in (S.ASSIGNED, S.PICKED_UP) else None
+    taken_from = None
     with session.begin_nested():
+        if previous is not None and to_status in (S.READY, S.ASSIGNED, S.CANCELLED):
+            data["from_rider_id"] = previous
         if to_status == S.READY:
             if from_status == S.BOOKED:
                 if order.drop_lat is None or order.drop_lng is None:
                     raise TransitionConditionFailed("drop_location_missing")
             else:
-                # Reschedule after a failed attempt: back in the pool, no second drop used.
+                # Back in the pool, no second drop used: after a failed attempt, or taken or given
+                # back from a rider. A parcel that had left the shop is at the office.
+                _require_assigned_rider(order, actor, actor_id)
+                if actor == A.RIDER and data.get("reason") not in HAND_BACK_REASONS:
+                    raise TransitionConditionFailed("hand_back_reason_missing")
+                if from_status != S.ASSIGNED:
+                    order.collect_from = AT_OFFICE
                 order.rider_id = None
+                if actor != A.RIDER:
+                    taken_from = previous
 
         elif to_status == S.ASSIGNED:
             rider_id = actor_id if actor == A.RIDER else data.get("rider_id")
             rider = session.get(Rider, rider_id) if isinstance(rider_id, int) else None
             if rider is None or not rider.active:
-                raise TransitionConditionFailed("rider_not_active")
+                raise TransitionConditionFailed("rider_not_active", "that rider isn't active")
+            at_office = data.get("collect_from") == AT_OFFICE
+            if rider.id == previous and not (at_office and order.collect_from != AT_OFFICE):
+                raise TransitionConditionFailed("same_rider", f"{rider.name} already has this job")
+            if actor == A.RIDER:
+                rider = _lock(session, Rider, rider.id)  # two accepts at once: counted one by one
+                if jobs_held(session, rider.id) >= get_settings().max_jobs_per_rider:
+                    raise TransitionConditionFailed("too_many_jobs")
+            if at_office or from_status == S.FAILED:
+                order.collect_from = AT_OFFICE
+            elif from_status == S.PICKED_UP:
+                order.collect_from = f"rider:{previous}"
+            if rider.id != previous:
+                taken_from = previous
             order.rider_id = rider.id
+            data["collect_from"] = order.collect_from
             data["rider_id"] = rider.id
 
         elif to_status == S.PICKED_UP:
             _require_assigned_rider(order, actor, actor_id)
             if not _has_photo(session, order, "pickup"):
                 raise TransitionConditionFailed("pickup_photo_missing")
+            order.collect_from = None
 
         elif to_status == S.FAILED:
             _require_assigned_rider(order, actor, actor_id)
@@ -317,8 +383,12 @@ def transition(
         elif to_status == S.CANCELLED:
             if actor == A.MERCHANT and actor_id != order.merchant_id:
                 raise TransitionConditionFailed("not_order_merchant", "only the order's own merchant can cancel it")
+            if actor == A.MERCHANT and order.collect_from is not None:
+                raise TransitionConditionFailed("already_collected", "the parcel has already left the shop")
             merchant = _lock(session, Merchant, order.merchant_id)
-            data["drop_returned"] = plans.return_drop(merchant, order, at)
+            # We carried the parcel: the drop stays used.
+            carried = from_status in (S.PICKED_UP, S.FAILED)
+            data["drop_returned"] = False if carried else plans.return_drop(merchant, order, at)
 
         order.status = to_status
         order.updated_at = at
@@ -326,4 +396,4 @@ def transition(
                 actor_id=actor_id, at=at, data=data)  # fmt: skip
         session.flush()
         issued = receipts.issue_for_transition(session, order, to_status, at, data)
-    return _effects(order, to_status, issued)
+    return _effects(order, to_status, issued, from_status, taken_from)

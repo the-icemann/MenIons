@@ -820,7 +820,7 @@ def _list_orders(session: Session, conversation: Conversation, merchant: Merchan
 
 def _cancel_list(session: Session, conversation: Conversation, merchant: Merchant) -> None:
     rows = session.execute(
-        select(Order).where(Order.merchant_id == merchant.id, Order.status.in_(CANCELLABLE))
+        select(Order).where(Order.merchant_id == merchant.id, Order.status.in_(CANCELLABLE), Order.collect_from.is_(None))
         .order_by(Order.id.desc()).limit(10)
     ).scalars().all()  # fmt: skip
     if not rows:

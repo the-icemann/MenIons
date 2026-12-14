@@ -117,7 +117,7 @@ def test_every_move_outside_the_table_raises_invalid_transition(session):
     assert len(events(session, order)) == 1  # only the booking; nothing was logged for refusals
 
 
-def test_the_table_is_exactly_the_brief(session):
+def test_the_table_is_exactly_this(session):
     assert orders.TRANSITIONS == {
         ("BOOKED", "READY"): {"customer"},
         ("READY", "ASSIGNED"): {"rider", "admin"},
@@ -128,6 +128,13 @@ def test_the_table_is_exactly_the_brief(session):
         ("BOOKED", "CANCELLED"): {"merchant", "admin"},
         ("READY", "CANCELLED"): {"merchant", "admin"},
         ("ASSIGNED", "CANCELLED"): {"merchant", "admin"},
+        ("ASSIGNED", "READY"): {"rider", "admin"},
+        ("PICKED_UP", "READY"): {"admin"},
+        ("ASSIGNED", "ASSIGNED"): {"admin"},
+        ("PICKED_UP", "ASSIGNED"): {"admin"},
+        ("FAILED", "ASSIGNED"): {"admin"},
+        ("PICKED_UP", "CANCELLED"): {"admin"},
+        ("FAILED", "CANCELLED"): {"admin"},
     }
     with pytest.raises(InvalidTransition):
         transition(session, book(session, make_merchant(session)), "LOST", "admin")
