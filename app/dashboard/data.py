@@ -3,6 +3,7 @@ through the same functions the WhatsApp admin commands use."""
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -16,10 +17,13 @@ from app.models import (
     AdminAlert,
     ApplicationStatus,
     Bike,
+    BikeCheck,
+    BikePhoto,
     CheckIn,
     Conversation,
     Deposit,
     DepositStatus,
+    Media,
     Merchant,
     MerchantStatus,
     Order,
@@ -36,6 +40,7 @@ from app.models import (
     Shift,
 )
 from app.payments.base import PROVIDER_NAMES
+from app.phones import normalize_phone
 
 PAID = (PlanRequestStatus.APPROVED, PlanRequestStatus.REFUNDED)
 
@@ -482,6 +487,161 @@ def recent_refunds(session: Session, limit: int = 100) -> list[tuple[Refund, Pla
             .limit(limit)
         ).all()
     )
+
+
+# --- Deliveries --------------------------------------------------------------------------------
+
+
+@dataclass
+class OrderRow:
+    order: Order
+    shop: str
+    rider: str | None
+    photos: int
+
+
+def orders_page(
+    session: Session, status: str = "", q: str = "", before: int | None = None, limit: int = 100
+) -> list[OrderRow]:
+    query = (
+        select(Order, Merchant.shop_name, Rider.name)
+        .join(Merchant, Merchant.id == Order.merchant_id)
+        .outerjoin(Rider, Rider.id == Order.rider_id)
+        .order_by(Order.id.desc())
+        .limit(limit)
+    )
+    if q:
+        phone = ""
+        with suppress(ValueError):
+            phone = normalize_phone(q)
+        query = query.where(or_(Order.code == q.upper(), Order.customer_phone == phone))
+    elif status == "open":
+        query = query.where(
+            Order.status.not_in((OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.FAILED))
+        )
+    elif status:
+        query = query.where(Order.status == status)
+    if before:
+        query = query.where(Order.id < before)
+    rows = session.execute(query).all()
+    photos = dict(
+        session.execute(
+            select(Media.order_id, func.count(Media.id))
+            .where(Media.order_id.in_([o.id for o, _, _ in rows]))
+            .group_by(Media.order_id)
+        ).all()
+    )
+    return [OrderRow(o, shop, rider, photos.get(o.id, 0)) for o, shop, rider in rows]
+
+
+@dataclass
+class LogLine:
+    at: datetime
+    what: str
+    who: str
+    detail: str = ""
+
+
+@dataclass
+class PhotoRow:
+    media: Media
+    rider: str | None
+
+
+@dataclass
+class OrderDetail:
+    shop: Merchant
+    rider: Rider | None
+    parcel_at: str
+    photos: list[PhotoRow]
+    log: list[LogLine]
+    receipts: list[Receipt]
+
+
+def order_detail(session: Session, order: Order) -> OrderDetail:
+    names = dict(session.execute(select(Rider.id, Rider.name)).all())
+    shop = session.get(Merchant, order.merchant_id)
+
+    def rider_name(raw) -> str:
+        return names.get(int(raw), "a rider") if str(raw or "").isdigit() else "a rider"
+
+    def place(raw: str | None) -> str:
+        if not raw:
+            return ""
+        return "the office" if raw == "office" else rider_name(raw.removeprefix("rider:"))
+
+    log = []
+    for e in session.execute(
+        select(OrderEvent).where(OrderEvent.order_id == order.id).order_by(OrderEvent.id)
+    ).scalars():
+        who = {
+            "rider": lambda e=e: rider_name(e.actor_id),
+            "merchant": lambda: shop.shop_name,
+            "customer": lambda: "the customer",
+            "admin": lambda e=e: f"office ({e.actor_id})" if e.actor_id else "office",
+        }.get(e.actor, lambda e=e: e.actor)()
+        d, details = e.data or {}, []
+        if e.kind == "drop_code_wrong":
+            what = "Wrong delivery code"
+            details.append(f"try {d.get('attempt', '?')}")
+        elif e.kind == "drop_code_reset":
+            what = "Delivery code unlocked"
+        elif e.to_status == OrderStatus.READY and e.from_status != OrderStatus.BOOKED:
+            what = "Given back by the rider" if e.actor == "rider" else "Put back in the queue"
+        else:
+            what = {
+                OrderStatus.BOOKED: "Booked",
+                OrderStatus.READY: "Customer shared their location",
+                OrderStatus.ASSIGNED: "Accepted" if e.actor == "rider" else f"Given to {rider_name(d.get('rider_id'))}",
+                OrderStatus.PICKED_UP: "Collected",
+                OrderStatus.DELIVERED: "Delivered: the customer's code was right",
+                OrderStatus.FAILED: "Not delivered",
+                OrderStatus.CANCELLED: "Cancelled",
+            }[OrderStatus(e.to_status)]
+        if d.get("reason"):
+            details.append(f"reason: {str(d['reason']).replace('_', ' ')}")
+        if d.get("from_rider_id") and e.actor != "rider":
+            details.append(f"taken from {rider_name(d['from_rider_id'])}")
+        if d.get("collect_from"):
+            details.append(f"parcel with {place(d['collect_from'])}")
+        if d.get("drop_returned"):
+            details.append("drop returned to the shop's plan")
+        log.append(LogLine(e.at, what, who, ", ".join(details)))
+    for alert in session.execute(
+        select(AdminAlert).where(AdminAlert.order_id == order.id, AdminAlert.kind == "job_stuck")
+    ).scalars():
+        minutes = (alert.data or {}).get("minutes")
+        log.append(LogLine(alert.at, "Not moving: the office was told", "system", f"{minutes} min" if minutes else ""))
+    log.sort(key=lambda line: line.at)
+
+    photos = session.execute(select(Media).where(Media.order_id == order.id).order_by(Media.at, Media.id)).scalars()
+    receipts = session.execute(select(Receipt).where(Receipt.order_id == order.id).order_by(Receipt.id)).scalars()
+    return OrderDetail(
+        shop, session.get(Rider, order.rider_id) if order.rider_id else None, place(order.collect_from),
+        [PhotoRow(m, names.get(m.rider_id)) for m in photos], log, list(receipts),
+    )  # fmt: skip
+
+
+@dataclass
+class BikeCheckRow:
+    check: BikeCheck
+    bike: str
+    photos: list[int]
+
+
+def bike_checks(session: Session, rider: Rider, limit: int = 30) -> list[BikeCheckRow]:
+    """How the rider took and handed back bikes, with the photos."""
+    rows = session.execute(
+        select(BikeCheck, Bike.code).join(Bike, Bike.id == BikeCheck.bike_id)
+        .where(BikeCheck.rider_id == rider.id).order_by(BikeCheck.id.desc()).limit(limit)
+    ).all()  # fmt: skip
+    photos: dict[int, list[int]] = {}
+    for check_id, photo_id in session.execute(
+        select(BikePhoto.bike_check_id, BikePhoto.id)
+        .where(BikePhoto.bike_check_id.in_([c.id for c, _ in rows])).order_by(BikePhoto.id)
+    ):  # fmt: skip
+        photos.setdefault(check_id, []).append(photo_id)
+    return [BikeCheckRow(c, code, photos.get(c.id, [])) for c, code in rows]
 
 
 def receipts_page(session: Session, before: int | None, limit: int = 100) -> list[Receipt]:

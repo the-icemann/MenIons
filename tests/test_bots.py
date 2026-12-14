@@ -208,7 +208,11 @@ def test_from_first_hello_to_delivered(session):
     assert "Green gate" in body(out, rider_phone) and "Musa K" in body(out, shop)
     tap(session, rider_phone, f"pu:{order.id}")
     assert "photo" in body(say(session, rider_phone, "done"), rider_phone)  # text where a photo is needed
-    out = photo(session, rider_phone)
+    assert "1 more" in body(photo(session, rider_phone), rider_phone)
+    tap(session, rider_phone, "r:parcel_done")
+    assert order.status == S.ASSIGNED  # one photo isn't enough
+    assert ("r:parcel_done", "Done") in buttons(photo(session, rider_phone), rider_phone)
+    out = tap(session, rider_phone, "r:parcel_done")
     assert order.status == S.PICKED_UP and order.drop_code in body(out, customer)
     tap(session, rider_phone, f"dl:{order.id}")
     photo(session, rider_phone)
@@ -306,7 +310,9 @@ def test_customers_get_an_arrival_estimate(session):
     assert "Estimated arrival: about 20–40 min" in body(out, order.customer_phone)
     tap(session, rider.phone, f"acc:{order.id}")
     tap(session, rider.phone, f"pu:{order.id}")
-    out = photo(session, rider.phone)
+    photo(session, rider.phone)
+    photo(session, rider.phone)
+    out = tap(session, rider.phone, "r:parcel_done")
     assert "Expected in about 5–15 min" in body(out, order.customer_phone)
 
 

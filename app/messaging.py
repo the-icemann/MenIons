@@ -168,6 +168,12 @@ def deliver(session: Session, items: list[Outgoing], now: datetime | None = None
     session.commit()
 
 
+def refetch_media(url: str, name: str) -> str:
+    """Try again for a photo whose download failed earlier. Returns where it is now."""
+    prefix = "whatsapp-media:"
+    return save_media(url.removeprefix(prefix), name) if url.startswith(prefix) else url
+
+
 def save_media(media_id: str, name: str) -> str:
     """Download a WhatsApp photo and keep it. Returns where it is: a file path, or, if the
     download fails, a reference to the media id so it can be fetched later (ids last 30 days)."""

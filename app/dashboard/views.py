@@ -21,13 +21,25 @@ from app import billing, plans
 from app import merchants as shops
 from app import riders as rider_apps
 from app.bots import admin as admin_bot
-from app.bots.common import local_phone, ugx
+from app.bots.common import STATUS_LABELS, local_phone, ugx
 from app.clock import KAMPALA, utcnow
 from app.config import get_settings
 from app.dashboard import activity, alerts, auth, data, totp
 from app.db import get_session
-from app.messaging import deliver, discard_outbox, take_outbox
-from app.models import AdminSession, AdminUser, AppSetting, Merchant, PlanRequest, Rider, RiderApplication
+from app.messaging import deliver, discard_outbox, refetch_media, take_outbox
+from app.models import (
+    AdminSession,
+    AdminUser,
+    AppSetting,
+    BikePhoto,
+    Media,
+    Merchant,
+    Order,
+    OrderStatus,
+    PlanRequest,
+    Rider,
+    RiderApplication,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin")
@@ -329,8 +341,77 @@ def merchant_page(request: Request, merchant_id: int, session: Session = Depends
 @router.get("/merchants/{merchant_id}/photos/{index}")
 def merchant_photo(request: Request, merchant_id: int, index: int, session: Session = Depends(get_session)):
     _page(session, request)
-    photos = _merchant(session, merchant_id).sample_photos or []
-    return _photo(photos[index] if 0 <= index < len(photos) else None)
+    merchant = _merchant(session, merchant_id)
+    photos = list(merchant.sample_photos or [])
+    if not 0 <= index < len(photos):
+        return _photo(None)
+    found = refetch_media(photos[index], f"shop-{merchant.id}-sample-{index}")
+    if found != photos[index]:
+        photos[index] = found
+        merchant.sample_photos = photos
+        session.commit()
+    return _photo(found)
+
+
+# --- Deliveries --------------------------------------------------------------------------------
+
+
+def _order(session: Session, order_id: int) -> Order:
+    order = session.get(Order, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return order
+
+
+def _stored_photo(session: Session, row: Media | BikePhoto, name: str) -> FileResponse:
+    """Show a saved photo, downloading it first if that failed when it was sent."""
+    found = refetch_media(row.url, name)
+    if found != row.url:
+        row.url = found
+        session.commit()
+    return _photo(found)
+
+
+@router.get("/orders", response_class=HTMLResponse)
+def order_list(
+    request: Request,
+    status: str = "",
+    q: str = "",
+    before: int | None = Query(default=None),
+    session: Session = Depends(get_session),
+):
+    signed = _page(session, request)
+    status = status if status == "open" or status in set(OrderStatus) else ""
+    rows = data.orders_page(session, status, q.strip()[:40], before)
+    return _render(request, "orders.html", {
+        "signed": signed, "nav": "orders", "rows": rows, "status": status, "q": q.strip()[:40],
+        "labels": STATUS_LABELS, "next": rows[-1].order.id if len(rows) == 100 else None,
+    })  # fmt: skip
+
+
+@router.get("/orders/{order_id}", response_class=HTMLResponse)
+def order_page(request: Request, order_id: int, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    order = _order(session, order_id)
+    return _render(request, "order.html", {
+        "signed": signed, "nav": "orders", "o": order, "d": data.order_detail(session, order), "labels": STATUS_LABELS,
+    })  # fmt: skip
+
+
+@router.get("/orders/{order_id}/photos/{media_id}")
+def order_photo(request: Request, order_id: int, media_id: int, session: Session = Depends(get_session)):
+    _page(session, request)
+    order, media = _order(session, order_id), session.get(Media, media_id)
+    if media is None or media.order_id != order.id:
+        return _photo(None)
+    return _stored_photo(session, media, f"{order.code}-{media.kind}-{media.id}")
+
+
+@router.get("/bike-photos/{photo_id}")
+def bike_photo(request: Request, photo_id: int, session: Session = Depends(get_session)):
+    _page(session, request)
+    photo = session.get(BikePhoto, photo_id)
+    return _stored_photo(session, photo, f"bike-photo-{photo.id}") if photo is not None else _photo(None)
 
 
 @router.post("/merchants/{merchant_id}/approve")
@@ -480,6 +561,7 @@ def rider_page(request: Request, rider_id: int, session: Session = Depends(get_s
     ]  # fmt: skip
     return _render(request, "rider.html", {
         "signed": signed, "nav": "riders", "d": d, "r": rider, "points": points,
+        "bike_checks": data.bike_checks(session, rider),
         "exact_days": get_settings().checkin_exact_days,
     })  # fmt: skip
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import eta, orders, shifts
@@ -25,6 +25,9 @@ from app.orders import DropCodeRejected, InvalidTransition, TransitionConditionF
 from app.privacy import privacy_link
 
 S = OrderStatus
+# Photos of the parcel as the rider collects it: the record of what it was and its condition.
+MIN_PICKUP_PHOTOS = 2
+MAX_PICKUP_PHOTOS = 5
 HAND_BACK_REASONS = [
     ("bike", "Problem with the bike"),
     ("shop_not_ready", "Shop closed or not ready"),
@@ -204,6 +207,36 @@ def _hand_back(session: Session, event: InboundEvent, conversation: Conversation
     effects.run(session, side_effects, actor_phone=rider.phone)
 
 
+def _save_photo(session: Session, event: MediaReceived, order: Order, rider: Rider, kind: str) -> None:
+    url = save_media(event.media_id, f"{order.code}-{kind}-{event.provider_message_id or ''}"[:120])
+    session.add(Media(order_id=order.id, kind=kind, rider_id=rider.id, url=url, at=event.received_at))
+    session.flush()
+
+
+def _pickup_photos(session: Session, order: Order) -> int:
+    """Pickup photos by the rider who has the job now (an earlier rider's don't count)."""
+    return session.execute(
+        select(func.count(Media.id)).where(
+            Media.order_id == order.id, Media.kind == "pickup", Media.rider_id == order.rider_id
+        )
+    ).scalar_one()
+
+
+def _collected(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, order: Order) -> None:
+    try:
+        side_effects = orders.transition(session, order, S.PICKED_UP, "rider", rider.id, at=event.received_at)
+    except (InvalidTransition, TransitionConditionFailed):
+        show_menu(session, conversation, rider, f"{order.code} can't be marked picked up now.")
+        return
+    clear(conversation)
+    box(session).buttons(
+        rider.phone,
+        f"✅ {order.code} picked up. Deliver to {order.customer_name}, {local_phone(order.customer_phone)}.",
+        effects.job_buttons(order),
+    )
+    effects.run(session, side_effects, actor_phone=rider.phone)
+
+
 def _photo_step(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, step: str) -> None:
     phone, out = conversation.phone, box(session)
     order = _my_order(session, rider, str(ctx(conversation).get("order_id", "")))
@@ -211,26 +244,22 @@ def _photo_step(session: Session, event: InboundEvent, conversation: Conversatio
         show_menu(session, conversation, rider)
         return
     kind = "pickup" if step == "r:pickup_photo" else "delivery"
+    if kind == "pickup" and choice_of(event) == "r:parcel_done" and _pickup_photos(session, order) >= MIN_PICKUP_PHOTOS:
+        _collected(session, event, conversation, rider, order)
+        return
     if not (isinstance(event, MediaReceived) and event.kind == "image"):
         out.text(phone, f"Please send a *photo* of the parcel for {order.code} (📎 or 📷).")
         return
-    url = save_media(event.media_id, f"{order.code}-{kind}-{event.provider_message_id or ''}"[:120])
-    session.add(Media(order_id=order.id, kind=kind, url=url, at=event.received_at))
-    session.flush()
-
+    _save_photo(session, event, order, rider, kind)
     if kind == "pickup":
-        try:
-            side_effects = orders.transition(session, order, S.PICKED_UP, "rider", rider.id, at=event.received_at)
-        except (InvalidTransition, TransitionConditionFailed):
-            show_menu(session, conversation, rider, f"{order.code} can't be marked picked up now.")
-            return
-        clear(conversation)
-        out.buttons(
-            phone,
-            f"✅ {order.code} picked up. Deliver to {order.customer_name}, {local_phone(order.customer_phone)}.",
-            effects.job_buttons(order),
-        )
-        effects.run(session, side_effects, actor_phone=phone)
+        count = _pickup_photos(session, order)
+        if count < MIN_PICKUP_PHOTOS:
+            out.text(phone, f"📷 Photo {count} saved. Send {MIN_PICKUP_PHOTOS - count} more, from another side.")
+        elif count < MAX_PICKUP_PHOTOS:
+            out.buttons(phone, f"📷 {count} photos saved. Send more (inside the bag, any damage), or tap *Done* to "
+                               f"mark {order.code} as picked up.", [("r:parcel_done", "Done")])  # fmt: skip
+        else:
+            _collected(session, event, conversation, rider, order)
     else:
         go(conversation, "r:code", order_id=order.id)
         out.text(
@@ -243,6 +272,10 @@ def _code_step(session: Session, event: InboundEvent, conversation: Conversation
     order = _my_order(session, rider, str(ctx(conversation).get("order_id", "")))
     if order is None:
         show_menu(session, conversation, rider)
+        return
+    if isinstance(event, MediaReceived) and event.kind == "image":
+        _save_photo(session, event, order, rider, "delivery")
+        out.text(phone, f"📷 Saved. Now type {order.customer_name}'s 4-digit delivery code.")
         return
     code = text_of(event).replace(" ", "")
     if not (code.isdigit() and len(code) == 4):
@@ -763,7 +796,11 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
             return
         if choice.startswith("pu:"):
             go(conversation, "r:pickup_photo", order_id=order.id)
-            box(session).text(phone, f"📷 Send a photo of the parcel for {order.code} as you collect it.")
+            box(session).text(
+                phone,
+                f"📷 Before you leave, send at least {MIN_PICKUP_PHOTOS} photos of the parcel for {order.code}: the "
+                "front and another side. Show any damage. They're our record of what you collected.",
+            )
         else:
             go(conversation, "r:delivery_photo", order_id=order.id)
             box(session).text(

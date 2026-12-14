@@ -196,7 +196,7 @@
     <thead><tr><th>Order</th><th>Status</th><th>Package</th><th>Booked</th></tr></thead>
     <tbody>
     {% for o in d.orders %}
-      <tr><td>{{ o.code }}</td><td><span class="pill {{ {'DELIVERED': 'ok', 'FAILED': 'bad', 'CANCELLED': ''}.get(o.status, 'warn') }}">{{ o.status.replace('_', ' ').lower() }}</span></td>
+      <tr><td><a href="/admin/orders/{{ o.id }}">{{ o.code }}</a></td><td><span class="pill {{ {'DELIVERED': 'ok', 'FAILED': 'bad', 'CANCELLED': ''}.get(o.status, 'warn') }}">{{ o.status.replace('_', ' ').lower() }}</span></td>
         <td class="small">{{ o.package }}</td><td class="small">{{ o.created_at | when }}</td></tr>
     {% endfor %}
     </tbody>

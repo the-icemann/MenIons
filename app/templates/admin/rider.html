@@ -67,13 +67,30 @@
     <thead><tr><th>Order</th><th>Shop</th><th>Status</th><th>Finished</th></tr></thead>
     <tbody>
     {% for o, closed, shop in d.deliveries %}
-      <tr><td>{{ o.code }}</td><td>{{ shop }}</td>
+      <tr><td><a href="/admin/orders/{{ o.id }}">{{ o.code }}</a></td><td>{{ shop }}</td>
         <td><span class="pill {{ {'DELIVERED': 'ok', 'FAILED': 'bad', 'CANCELLED': ''}.get(o.status, 'warn') }}">{{ o.status.replace('_', ' ').lower() }}</span></td>
         <td class="small">{{ closed | when }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
   {% else %}<p class="muted" style="margin:0">No deliveries yet.</p>{% endif %}
+</div>
+
+<h2>Bike checks</h2>
+<div class="panel scroll">
+  {% if bike_checks %}
+  <table>
+    <thead><tr><th>When</th><th>Bike</th><th>What</th><th class="num">Battery</th><th>Photos</th></tr></thead>
+    <tbody>
+    {% for b in bike_checks %}
+      <tr><td class="small" style="white-space:nowrap">{{ b.check.at | when }}</td><td>{{ b.bike }}</td>
+        <td>{{ {'return': 'Handed back', 'receive': 'Took it', 'problem': 'Reported a problem'}[b.check.kind] }}{% if not b.check.ok %} <span class="pill bad">problem</span>{% endif %}{% if b.check.note %}<div class="small muted">{{ b.check.note }}</div>{% endif %}</td>
+        <td class="num">{{ b.check.battery_pct ~ "%" if b.check.battery_pct is not none else "-" }}</td>
+        <td><div class="thumbs">{% for p in b.photos %}<a href="/admin/bike-photos/{{ p }}" target="_blank"><img src="/admin/bike-photos/{{ p }}" alt="{{ b.bike }} photo {{ loop.index }}" loading="lazy"></a>{% else %}-{% endfor %}</div></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">None yet.</p>{% endif %}
 </div>
 
 <h2>Activity</h2>

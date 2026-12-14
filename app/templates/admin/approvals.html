@@ -38,7 +38,7 @@
         <td>{{ m.sells or "-" }}</td>
         <td>{{ m.owner_name }}</td>
         <td>{{ r.plan.replace('_', ' ').title() if r else "-" }}<div class="small muted">{{ r.amount_ugx | ugx if r }}</div></td>
-        <td class="num">{{ m.sample_photos | length }}</td>
+        <td><div class="thumbs">{% for p in m.sample_photos %}<a href="/admin/merchants/{{ m.id }}/photos/{{ loop.index0 }}" target="_blank"><img src="/admin/merchants/{{ m.id }}/photos/{{ loop.index0 }}" alt="Product photo {{ loop.index }} from {{ m.shop_name }}" loading="lazy"></a>{% else %}none{% endfor %}</div></td>
         <td class="small">{{ r.approved_at | when if r }}</td>
         <td><a class="btn primary small" href="/admin/merchants/{{ m.id }}">Review</a></td>
       </tr>

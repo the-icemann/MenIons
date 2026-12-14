@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ o.code }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/admin/orders">← Deliveries</a></p>
+<h1>{{ o.code }} <span class="pill {{ {'DELIVERED': 'ok', 'FAILED': 'bad', 'CANCELLED': ''}.get(o.status, 'warn') }}">{{ labels[o.status] }}</span></h1>
+
+<div class="two">
+  <div class="panel">
+    <dl class="facts">
+      <dt>Shop</dt><dd><a href="/admin/merchants/{{ d.shop.id }}">{{ d.shop.shop_name }}</a></dd>
+      <dt>Package</dt><dd>{{ o.package }}</dd>
+      <dt>Rider</dt><dd>{% if d.rider %}<a href="/admin/riders/{{ d.rider.id }}">{{ d.rider.name }}</a>{% else %}none{% endif %}</dd>
+      {% if d.parcel_at %}<dt>Parcel is with</dt><dd>{{ d.parcel_at }}</dd>{% endif %}
+      <dt>Booked</dt><dd>{{ o.created_at | when }}</dd>
+    </dl>
+  </div>
+  <div class="panel">
+    <dl class="facts">
+      <dt>Customer</dt><dd>{{ o.customer_name }}</dd>
+      <dt>Phone</dt><dd>{{ o.customer_phone | phone if o.customer_phone != "removed" else "removed" }}</dd>
+      <dt>Deliver to</dt><dd>{{ o.drop_text or "-" }}{% if o.drop_lat is not none %} <a href="https://www.google.com/maps?q={{ o.drop_lat }},{{ o.drop_lng }}" target="_blank" rel="noopener">Map</a>{% endif %}</dd>
+      <dt>Notes</dt><dd>{{ o.notes or "-" }}</dd>
+    </dl>
+  </div>
+</div>
+
+{% for kind, title in [("pickup", "Photos at pickup"), ("delivery", "Photos at delivery")] %}
+<h2>{{ title }}</h2>
+{% set photos = d.photos | selectattr("media.kind", "equalto", kind) | list %}
+{% if photos %}
+<div class="photos">
+  {% for p in photos %}
+  <figure>
+    <a href="/admin/orders/{{ o.id }}/photos/{{ p.media.id }}" target="_blank"><img src="/admin/orders/{{ o.id }}/photos/{{ p.media.id }}" alt="{{ o.code }}, {{ kind }} photo {{ loop.index }}" loading="lazy"></a>
+    <figcaption class="small muted">{{ p.media.at | when }}{% if p.rider %}<br>{{ p.rider }}{% endif %}</figcaption>
+  </figure>
+  {% endfor %}
+</div>
+{% else %}<p class="muted">{{ "Deleted (data clean-up)." if o.purged_at else "None yet." }}</p>{% endif %}
+{% endfor %}
+
+<h2>What happened</h2>
+<div class="panel scroll">
+  <table>
+    <thead><tr><th>When</th><th>What</th><th>By</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for e in d.log %}
+      <tr><td class="small" style="white-space:nowrap">{{ e.at | when }}</td><td>{{ e.what }}</td><td class="small">{{ e.who }}</td><td class="small muted">{{ e.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if d.receipts %}
+<h2>Receipts</h2>
+<div class="panel">
+  {% for x in d.receipts %}<a href="/r/{{ x.number }}?k={{ x.view_token }}" target="_blank" rel="noopener">{{ x.number }}</a> <span class="small muted">{{ x.type.replace('_', ' ') }}</span>{% if not loop.last %} · {% endif %}{% endfor %}
+</div>
+{% endif %}
+{% endblock %}

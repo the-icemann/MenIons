@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Deliveries{% endblock %}
+{% block content %}
+<h1>Deliveries</h1>
+<form method="get" action="/admin/orders" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px">
+  <input type="text" name="q" value="{{ q }}" aria-label="Order number or customer phone" placeholder="MNI-0001 or 0772 123456" style="max-width:280px">
+  <button class="btn" type="submit">Find</button>
+</form>
+<div class="tabs">
+  {% for key, label in [("", "All"), ("open", "Open"), ("DELIVERED", "Delivered"), ("FAILED", "Failed"), ("CANCELLED", "Cancelled")] %}
+  <a href="/admin/orders{{ '?status=' ~ key if key }}" class="{{ 'on' if status == key and not q }}">{{ label }}</a>
+  {% endfor %}
+</div>
+<div class="panel scroll">
+  {% if rows %}
+  <table>
+    <thead><tr><th>Order</th><th>Shop</th><th>Package</th><th>Rider</th><th>Status</th><th class="num">Photos</th><th>Booked</th></tr></thead>
+    <tbody>
+    {% for r in rows %}{% set o = r.order %}
+      <tr>
+        <td><a href="/admin/orders/{{ o.id }}">{{ o.code }}</a></td>
+        <td>{{ r.shop }}</td>
+        <td class="small">{{ o.package }}</td>
+        <td>{{ r.rider or "-" }}</td>
+        <td><span class="pill {{ {'DELIVERED': 'ok', 'FAILED': 'bad', 'CANCELLED': ''}.get(o.status, 'warn') }}">{{ labels[o.status] }}</span></td>
+        <td class="num">{{ r.photos }}</td>
+        <td class="small" style="white-space:nowrap">{{ o.created_at | when }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">No deliveries found.</p>{% endif %}
+</div>
+{% if next %}<p><a class="btn" href="/admin/orders?before={{ next }}{% if status %}&amp;status={{ status }}{% endif %}">Older deliveries →</a></p>{% endif %}
+{% endblock %}

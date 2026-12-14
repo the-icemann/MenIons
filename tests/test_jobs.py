@@ -117,7 +117,10 @@ def test_moving_a_parcel_from_the_rider_who_has_it(session, shop, riders):
         orders.transition(session, order, S.CANCELLED, "merchant", shop.id)
     # Okello photographs the parcel on taking it over, then delivers as usual.
     tap(session, okello.phone, f"pu:{order.id}", at("09:50"))
-    out = photo(session, okello.phone, at("09:50"))
+    photo(session, okello.phone, at("09:50"))
+    assert order.status == S.ASSIGNED  # Musa's photos don't count: Okello sends two of their own
+    photo(session, okello.phone, at("09:50"))
+    out = tap(session, okello.phone, "r:parcel_done", at("09:51"))
     assert order.status == S.PICKED_UP and order.collect_from is None
     assert order.drop_code in body(out, order.customer_phone) and "Okello P" in body(out, order.customer_phone)
     moved = session.execute(

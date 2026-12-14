@@ -160,6 +160,18 @@ every 2 hours, between jobs → a new location link; the office is told if it is
   moment the bike is handed back (by the rider, or `/bike back`), they're told and asked to check it;
   offers start once they have. Their collection deadline is 90 min after the bike was back (none while
   it's out), and lateness counts from then too.
+- **Jobs that change hands.** A rider holds at most `MAX_JOBS_PER_RIDER` jobs (the office can give more).
+  Before collecting, they can tap *Can't do it* and give a reason: the job is offered to the others, not to
+  them again. The office can move a job at any stage with `/assign MNI-0001 PHONE`. If it was already
+  collected, the new rider is told who has the parcel (`orders.collect_from`) and photographs it on taking
+  it over; add the word `office` when the parcel is there. `/reschedule` puts a job back in the queue, and
+  `/cancel` works at any stage for the office (the shop's drop stays used once we carried the parcel).
+  Removing a rider releases their jobs.
+- **Jobs that don't move** (`app/jobs.py`, every 30 s): no rider after `JOB_UNACCEPTED_MINUTES` (offered
+  again), not collected after `JOB_PICKUP_MINUTES`, not delivered after `JOB_DELIVERY_MINUTES`. The rider
+  is asked and the office told, then again every hour during the working day.
+- **Parcel photos.** At pickup a rider sends 2 to 5 photos before the job counts as collected; at delivery
+  at least one. Each records who took it and when, and shows on the delivery's dashboard page.
 - **After each delivery** the customer confirms, the rider is offered the waiting job nearest to where
   they delivered, until the last 30 minutes of their shift; then they're told to bring the bike back.
   A delivery finished after the shift ended tells them the time the bike is due back.
@@ -235,7 +247,8 @@ Pages: overview (waiting approvals, shops, riders on shift, money collected toda
 time, a 30-day chart, alerts); approvals (paid shops waiting for review, rider applications); merchants
 (plan history, drops and thank-you drops, payments, refunds, every receipt, deliveries, pickup pin, product
 photos); riders (shifts with start, check-in, lateness, end and deliveries, a map of GPS check-ins, the
-activity trail); the live map (riders on shift at their last check-in, shop pins); payments; receipts;
+activity trail, bike checks with photos); deliveries (search by order or customer phone; each with its
+parcel photos, who had it, and everything that happened); the live map (riders on shift at their last check-in, shop pins); payments; receipts;
 conversations (Kapso's inbox embedded, plus the step each chat is on). Actions taken there are recorded
 with the admin's email. Money collected = completed pawaPay deposits + approved hand payments; net
 subtracts completed refunds. `TODO(kapso-docs)`: the inbox-embed response shape (an address can also be
@@ -347,6 +360,8 @@ git-ignored.
 | `SHIFT_COLLECT_MINUTES` | The latest to collect the bike, after the shift's start (default 90: 08:30 and 15:30) |
 | `SHIFT_IDLE_HOURS` | Close a shift after this long without activity (default 2) |
 | `SHIFT_LAST_OFFER_MINUTES` | No new offers this close to the end of a rostered shift (default 30) |
+| `MAX_JOBS_PER_RIDER` | The most jobs a rider may hold at once (default 3) |
+| `JOB_UNACCEPTED_MINUTES`, `JOB_PICKUP_MINUTES`, `JOB_DELIVERY_MINUTES` | When the office is told a job isn't moving (default 15, 45, 90; 0: never) |
 | `SHIFT_LOCATION_MINUTES` | During a shift, ask for the rider's location this often (default 120, 0: never) |
 | `OFFICE_LOCATION`, `OFFICE_RADIUS_M` | The office's pin as `latitude,longitude`, and how near riders must be to check in (default empty: not compared; 300 m) |
 | `SPIRO_EMERGENCY_PHONE` | Spiro's number for a stolen bike, shown in the "possibly missing" alert |
