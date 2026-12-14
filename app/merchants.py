@@ -13,6 +13,7 @@ from app import billing, plans
 from app.bots.common import box, local_phone
 from app.bots.effects import notify_admins
 from app.models import Conversation, Merchant, MerchantStatus, PlanRequest, Refund
+from app.whatsapp import templates
 
 MAX_SAMPLE_PHOTOS = 3
 
@@ -62,8 +63,8 @@ def approve(session: Session, merchant: Merchant, admin: str, at: datetime) -> p
         session.add(conversation)
     merchant_bot.show_menu(
         session, conversation, merchant,
-        f"🎉 {merchant.shop_name} is approved. Welcome to Men-Ions! {plans.start_message(start)}", now=at,
-    )  # fmt: skip
+        f"🎉 {merchant.shop_name} is approved. Welcome to Menions! {plans.start_message(start)}", now=at,
+    ).use_template(templates.SHOP_APPROVED, merchant.shop_name, start.plan.name)  # fmt: skip
     notify_admins(session, f"✅ {merchant.shop_name} approved by {admin}: now on {start.plan.name}.")
     return start
 

@@ -305,7 +305,10 @@ def test_reminder_last_call_then_no_show_at_the_collection_deadline(session):
     rider = rostered(session, make_bike(session), "A")
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 06:40"))
-    assert "starts at 07:00. Collect EV-01 (UFA123B) by 08:30" in body(take_outbox(session), rider.phone)
+    out = take_outbox(session)
+    assert "starts at 07:00. Collect EV-01 (UFA123B) by 08:30" in body(out, rider.phone)
+    ((template, values),) = [m.template for m in out if m.template]
+    assert template.name == "menions_shift_reminder" and values == ["day", "07:00", "EV-01 (UFA123B)", "08:30"]
     shifts.watch(session, kla(f"{DAY1} 06:45"))
     shifts.watch(session, kla(f"{DAY1} 07:20"))  # late, but no alert yet: they have until 08:30
     assert take_outbox(session) == []

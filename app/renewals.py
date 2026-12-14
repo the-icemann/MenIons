@@ -8,8 +8,8 @@ Every 30 seconds (app/worker.py), for each active merchant:
 
 Thresholds (REMINDERS): Daily on the last drop / 2 hours before the end; Weekly at 3 drops /
 1 day before; Monthly at 10 drops / 3 days before; the No-Expiry Bundle at 20 drops (it never
-ends). The reminders are courtesy messages: outside WhatsApp's 24-hour window they need
-WHATSAPP_UPDATE_TEMPLATE, else they're skipped quietly.
+ends). The reminders are courtesy messages: outside WhatsApp's 24-hour window they need an
+approved template (app/messaging.py), else they're skipped quietly.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from app.bots.common import when
 from app.clock import KAMPALA
 from app.messaging import outbox
 from app.models import Merchant, MerchantStatus, PlanNotice
+from app.whatsapp import templates
 
 # plan period -> (remind at this many drops left or fewer, remind this long before the end)
 REMINDERS: dict[str, tuple[int, timedelta]] = {
@@ -77,7 +78,9 @@ def remind(session: Session, merchant: Merchant, now: datetime) -> None:
                 f"({plans.until(merchant.plan_ends)})."
             )
             note = "\n\nRenew now to keep booking." if left == 0 else _renew_note(plan)
-            phone.buttons(merchant.phone, f"⏳ {head}{note}", _renew_buttons(plan), optional=True)
+            phone.buttons(merchant.phone, f"⏳ {head}{note}", _renew_buttons(plan), optional=True).use_template(
+                templates.PLAN_BALANCE, plan.name, left, plans.until(merchant.plan_ends)
+            )
         elif merchant.plan_ends - now <= before_end and _first_time(session, merchant, "ending", now):
             phone.buttons(
                 merchant.phone,
@@ -85,6 +88,8 @@ def remind(session: Session, merchant: Merchant, now: datetime) -> None:
                 f"{'s' if left != 1 else ''} left.{_renew_note(plan)}",
                 _renew_buttons(plan),
                 optional=True,
+            ).use_template(
+                templates.PLAN_BALANCE, plan.name, left, plans.until(merchant.plan_ends)
             )
         return
     if now - merchant.plan_ends <= ENDED_NOTICE_WITHIN and _first_time(session, merchant, "ended", now):
@@ -95,7 +100,9 @@ def remind(session: Session, merchant: Merchant, now: datetime) -> None:
                 f"\n\n🎁 Renew Monthly by {when(merchant.plan_ends + plans.RENEWAL_GRACE)} and {bonus} of your unused "
                 "drops come back free on the Tuesday, Thursday and Friday of your new month's first week."
             )
-        phone.buttons(merchant.phone, text, _renew_buttons(plan), optional=True)
+        phone.buttons(merchant.phone, text, _renew_buttons(plan), optional=True).use_template(
+            templates.PLAN_ENDED, plan.name, when(merchant.plan_ends)
+        )
 
 
 def remind_thank_you_drops(session: Session, merchant: Merchant, now: datetime) -> None:

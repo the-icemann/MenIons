@@ -1,4 +1,4 @@
-"""Applying to ride with Men-Ions, on WhatsApp: privacy notice, name, permit, NIN, plate (or
+"""Applying to ride with Menions, on WhatsApp: privacy notice, name, permit, NIN, plate (or
 none: a company bike), photos of the permit and ID and a selfie, then submit. The office
 reviews it (a link to app/riders.py's review page) and approves with /rider approve.
 
@@ -32,7 +32,7 @@ PHOTO_STEPS = {
 
 def welcome(phone: str) -> str:
     return (
-        "Ride with Men-Ions 🛵\n\n"
+        "Ride with Menions 🛵\n\n"
         "We'll ask for your name, driving permit, National ID, where you live, a guarantor, photos of your "
         "permit, ID and LC1 letter, and a selfie. "
         "The office checks them before your first shift.\n\n"

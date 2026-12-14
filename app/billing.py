@@ -339,7 +339,7 @@ SEND_QUEUE = "deposits_to_send"
 def _customer_message(request: PlanRequest) -> str:
     # pawaPay: 4-22 characters, letters, digits and spaces. Shown on the payer's statement.
     name = plans.get_plan(request.plan).name
-    return "".join(c for c in f"MenIons {name}" if c.isalnum() or c == " ")[:22]
+    return "".join(c for c in f"Menions {name}" if c.isalnum() or c == " ")[:22]
 
 
 def live_deposit(session: Session, request: PlanRequest) -> Deposit | None:
@@ -455,7 +455,7 @@ def send_queued_deposits(session: Session, deposit_ids: list[int], now: datetime
                 box(session).text(
                     merchant.phone,
                     f"📲 Check the phone {local_phone(deposit.payer_phone)}: approve {ugx(deposit.amount_ugx)} to "
-                    f"Men-Ions with your {network} PIN.\n\nWe'll message you here the moment it's through.",
+                    f"Menions with your {network} PIN.\n\nWe'll message you here the moment it's through.",
                 )
             deposit.updated_at = _now(now)
         session.commit()

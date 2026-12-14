@@ -44,10 +44,13 @@ class Settings(BaseSettings):
     # 24-hour window. Empty: such messages are not sent and an admin alert is recorded.
     whatsapp_update_template: str = ""
     whatsapp_template_language: str = "en"
+    # The specific templates Meta has approved (app/whatsapp/templates.py), comma-separated.
+    # A message whose template isn't listed goes through whatsapp_update_template.
+    whatsapp_templates: str = ""
     # Delivery and pickup photos are saved here.
     media_dir: str = "var/media"
 
-    company_name: str = "Men-Ions"
+    company_name: str = "Menions"
     company_tin: str = ""
     company_address: str = "Kampala, Uganda"
     company_phone: str = ""
@@ -120,6 +123,10 @@ class Settings(BaseSettings):
     # Authorised redirect URI: <PUBLIC_BASE_URL>/admin/auth/callback
     google_client_id: str = ""
     google_client_secret: str = ""
+
+    @property
+    def approved_templates(self) -> frozenset[str]:
+        return frozenset(name.strip() for name in self.whatsapp_templates.split(",") if name.strip())
 
     @property
     def admin_phone_list(self) -> list[str]:

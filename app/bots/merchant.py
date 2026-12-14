@@ -28,7 +28,7 @@ from app.bots.common import (
 )
 from app.config import get_settings
 from app.events import ContactShared, InboundEvent, LocationShared, MediaReceived
-from app.messaging import save_media
+from app.messaging import Outgoing, save_media
 from app.models import (
     EXPECTED_DAILY_DROPS,
     Conversation,
@@ -70,7 +70,7 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
     existing = _merchant(session, phone)
     if existing is not None and existing.status == MerchantStatus.SUSPENDED:
         contact = get_settings().company_phone
-        out.text(phone, "Your Men-Ions account is suspended." + (f" Please call us on {contact}." if contact else ""))
+        out.text(phone, "Your Menions account is suspended." + (f" Please call us on {contact}." if contact else ""))
         return
     if existing is not None and existing.status == MerchantStatus.REJECTED:
         contact = get_settings().company_phone
@@ -105,7 +105,7 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         go(conversation, "onb:welcome")
         out.buttons(
             phone,
-            "Hi 👋 Men-Ions delivers parcels for shops in Kampala by boda, booked right here on WhatsApp.\n\n"
+            "Hi 👋 Menions delivers parcels for shops in Kampala by boda, booked right here on WhatsApp.\n\n"
             "Would you like to register your shop?\n\n"
             f"By registering you agree to how we handle your details: {privacy_link()}\n\n"
             "Looking for work as a rider? Tap *Ride with us*.",
@@ -570,7 +570,7 @@ def handle_merchant_pending(session: Session, event: InboundEvent, conversation:
 
 def show_menu(
     session: Session, conversation: Conversation, merchant: Merchant, intro: str = "", now: datetime | None = None
-) -> None:
+) -> Outgoing:
     clear(conversation)
     at = now or _now(conversation)
     has_drop = plans.has_drop(merchant, at)
@@ -584,10 +584,10 @@ def show_menu(
         {"id": "m:plan", "title": "My plan", "description": drops},
         {"id": "m:buy", "title": "Buy or renew plan", "description": "Top up your drops"},
         {"id": "m:tin", "title": "Tax details (TIN)", "description": merchant.tin or "Optional: for VAT invoices"},
-        {"id": "m:help", "title": "Help", "description": "How Men-Ions works"},
+        {"id": "m:help", "title": "Help", "description": "How Menions works"},
     ]
     body = (intro + "\n\n" if intro else "") + f"*{merchant.shop_name}*: what would you like to do?"
-    box(session).list(conversation.phone, body, "Menu", [{"title": "Men-Ions", "rows": rows}])
+    return box(session).list(conversation.phone, body, "Menu", [{"title": "Menions", "rows": rows}])
 
 
 def _now(conversation: Conversation) -> datetime:
@@ -879,7 +879,7 @@ def _tin(session: Session, event: InboundEvent, conversation: Conversation, merc
 
 
 HELP = (
-    "*How Men-Ions works*\n"
+    "*How Menions works*\n"
     "1. Book a delivery here (Menu → Book a delivery).\n"
     "2. Send your customer the link we give you. They share their location with us.\n"
     "3. A rider picks up from your shop and delivers. Your customer gives the rider a 4-digit code.\n"

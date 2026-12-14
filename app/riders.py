@@ -119,7 +119,7 @@ def tell_applicant(session: Session, app: RiderApplication, rider: Rider | None)
     if rider is not None:
         box(session).buttons(
             app.phone,
-            f"🎉 You're approved as a Men-Ions rider, {rider.name}! The office will tell you your bike and shifts. "
+            f"🎉 You're approved as a Menions rider, {rider.name}! The office will tell you your bike and shifts. "
             "Tap *Go on shift* when you start work.",
             [("r:on", "Go on shift")],
             optional=True,

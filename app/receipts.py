@@ -320,7 +320,7 @@ def issue_for_transition(
                 ["Delivered", when],
                 *([["Cash collected for you", ugx(cod)]] if cod else []),
             ],
-            "notes": [f"The rider collected {ugx(cod)} on your behalf. Men-Ions pays it out to you."] if cod else [],
+            "notes": [f"The rider collected {ugx(cod)} on your behalf. Menions pays it out to you."] if cod else [],
         },
         at=at,
     )
@@ -569,7 +569,7 @@ def record_cod_payout(
     *,
     at: datetime | None = None,
 ) -> tuple[CodPayout, Receipt]:
-    """Record that Men-Ions sent a merchant the cash collected for them, and issue the receipt.
+    """Record that Menions sent a merchant the cash collected for them, and issue the receipt.
     The Mobile Money reference is unique, so the same transfer can't be recorded twice."""
     _positive_ugx(amount_ugx)
     momo_reference = (momo_reference or "").strip()

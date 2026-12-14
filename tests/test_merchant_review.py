@@ -85,6 +85,8 @@ def test_approving_starts_the_plan_from_the_review(session):
     start, out = run(session, merchants.approve, merchant, "boss", later)
     assert not start.queued and merchant.plan_starts == later and merchant.plan_ends == later + timedelta(days=7)
     assert "approved" in body(out, merchant.phone) and "approved by boss" in body(out, ADMIN)
+    (template, values), = [m.template for m in out if m.phone == merchant.phone and m.template]
+    assert template.name == "menions_shop_approved" and values == [merchant.shop_name, start.plan.name]
 
 
 def _photo(name: str) -> str:

@@ -40,7 +40,7 @@ def _my_order(session: Session, rider: Rider, raw_id: str) -> Order | None:
 
 def privacy_notice(name: str) -> str:
     return (
-        f"Welcome to Men-Ions, {name}! 🛵\n\n"
+        f"Welcome to Menions, {name}! 🛵\n\n"
         "Before your first job: we keep your name, phone number, driving permit, ID and number plate, "
         "and the photos you send of parcels. Shops and customers see your name and number while you "
         "carry their parcel. On shift we also keep your shift times, photos of the bike you hand back, "
