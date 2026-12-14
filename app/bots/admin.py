@@ -451,7 +451,7 @@ def cmd_rider(session, admin, args, event):
         if rider.privacy_accepted_at is None:
             box(session).buttons(phone, rider_bot.privacy_notice(name), [("r:agree", "I agree")], optional=True)
         else:
-            box(session).buttons(phone, f"You're registered as a Men-Ions rider, {name}. 🛵", [("r:on", "Go on shift")],
+            box(session).buttons(phone, f"You're registered as a Menions rider, {name}. 🛵", [("r:on", "Go on shift")],
                                  optional=True)  # fmt: skip
         return (
             f"Rider {name} ({local_phone(phone)}, {plate}) added; documents recorded as checked by you. "

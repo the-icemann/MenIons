@@ -98,7 +98,7 @@ def test_pay_by_pin_prompt_starts_the_plan_and_the_fdn_brings_the_receipt(sessio
     deposit = only_deposit(session, request)
     sent = gateway.deposits[deposit.deposit_id]
     assert (sent["amount"], sent["phone"], sent["provider"]) == ("38000", "+256772000111", MTN)
-    assert sent["message"] == "MenIons Weekly Gold" and deposit.status == "ACCEPTED"
+    assert sent["message"] == "Menions Weekly Gold" and deposit.status == "ACCEPTED"
     assert "MTN Mobile Money PIN" in body(out, merchant.phone)
     assert "Waiting for you to approve" in body(say(session, merchant.phone, "hello?"), merchant.phone)
 
@@ -467,10 +467,10 @@ def test_pawapay_initiate_sends_v2_deposit(session):
         seen["path"], seen["json"] = request.url.path, __import__("json").loads(request.content)
         return httpx.Response(200, json={"depositId": seen["json"]["depositId"], "status": "ACCEPTED"})
 
-    result = _client(handler).initiate_deposit("d-1", 38000, "+256772000111", MTN, "MenIons Weekly Gold")
+    result = _client(handler).initiate_deposit("d-1", 38000, "+256772000111", MTN, "Menions Weekly Gold")
     assert result.status == "ACCEPTED" and seen["path"] == "/v2/deposits"
     assert seen["json"] == {
-        "depositId": "d-1", "amount": "38000", "currency": "UGX", "customerMessage": "MenIons Weekly Gold",
+        "depositId": "d-1", "amount": "38000", "currency": "UGX", "customerMessage": "Menions Weekly Gold",
         "payer": {"type": "MMO", "accountDetails": {"phoneNumber": "256772000111", "provider": MTN}},
     }  # fmt: skip
 

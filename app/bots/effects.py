@@ -20,6 +20,8 @@ from app.orders import SideEffect
 from app.plans import priority_riders
 from app.privacy import privacy_link
 from app.receipts import TITLES
+from app.whatsapp import templates
+from app.whatsapp.templates import Template
 
 
 def notify_admins(session: Session, text: str) -> None:
@@ -54,7 +56,7 @@ def arrival(order: Order, merchant: Merchant, *, picked_up: bool) -> str:
 def customer_location_request(order: Order, merchant: Merchant) -> str:
     return (
         f"Hi {order.customer_name} 👋 {merchant.shop_name} is sending you {order.package} "
-        f"with Men-Ions (order {order.code}).\n\n"
+        f"with Menions (order {order.code}).\n\n"
         "Where should our rider bring it? Tap *Send location* and choose where you are, "
         "or 📎 → Location.\n\n"
         f"We use your number and location only for this delivery: {privacy_link()}"
@@ -97,9 +99,11 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
         merchant = session.get(Merchant, order.merchant_id)
         rider = session.get(Rider, order.rider_id) if order.rider_id else None
 
-        def tell(phone: str | None, text: str, *, optional: bool = False) -> None:
+        def tell(
+            phone: str | None, text: str, *, optional: bool = False, template: tuple[Template, list[str]] | None = None
+        ) -> None:
             if phone and phone != actor_phone:
-                box(session).text(phone, text, optional=optional)
+                box(session).text(phone, text, optional=optional).template = template
 
         kind = effect.kind
         if kind == "send_receipt":
@@ -110,13 +114,15 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
                     receipt.recipient_phone,
                     f"🧾 {title} {receipt.number} for {order.code}:\n{receipt_link(receipt)}",
                     receipt_id=receipt.id,
-                )
+                ).use_template(templates.RECEIPT, title, receipt.number, order.code, receipt_link(receipt))
 
         elif kind == "notify_customer_booked":
             # Usually outside the 24-hour window: the merchant also gets a link to pass on.
             if order.customer_phone != actor_phone:
                 box(session).location_request(
                     order.customer_phone, customer_location_request(order, merchant), optional=True
+                ).use_template(
+                    templates.DELIVERY_LOCATION, order.customer_name, merchant.shop_name, order.code, privacy_link()
                 )
 
         elif kind == "notify_riders_job_available":
@@ -162,6 +168,10 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
                     f"📦 Your parcel from {merchant.shop_name} ({order.code}) is on the way with "
                     f"{rider.name}, {local_phone(rider.phone)}.{expect}\n\n"
                     f"Your delivery code is *{order.drop_code}*. Give it to the rider only once you have the parcel.",
+                    template=(
+                        templates.PARCEL_ON_THE_WAY,
+                        [order.code, merchant.shop_name, rider.name, local_phone(rider.phone)],
+                    ),
                 )
                 tell(
                     merchant.phone,
@@ -177,8 +187,16 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
             )
 
         elif kind == "notify_order_cancelled":
-            tell(order.customer_phone, f"Order {order.code} from {merchant.shop_name} was cancelled.", optional=True)
-            tell(merchant.phone, f"Order {order.code} for {order.customer_name} was cancelled.", optional=True)
+            for phone, whose in (
+                (order.customer_phone, f"from {merchant.shop_name}"),
+                (merchant.phone, f"for {order.customer_name}"),
+            ):
+                tell(
+                    phone,
+                    f"Order {order.code} {whose} was cancelled.",
+                    optional=True,
+                    template=(templates.ORDER_CANCELLED, [order.code, whose]),
+                )
             if rider:
                 tell(
                     rider.phone,
@@ -195,4 +213,4 @@ def send_receipts(session: Session, receipts: list[Receipt], about: str) -> None
                 receipt.recipient_phone,
                 f"🧾 {title} {receipt.number} for {about}:\n{receipt_link(receipt)}",
                 receipt_id=receipt.id,
-            )
+            ).use_template(templates.RECEIPT, title, receipt.number, about, receipt_link(receipt))

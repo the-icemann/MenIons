@@ -41,6 +41,7 @@ from app.models import (
     RiderEvent,
     Shift,
 )
+from app.whatsapp import templates
 
 DAY, EVENING, EXTRA = "day", "evening", "extra"
 IN_PROGRESS = (OrderStatus.ASSIGNED, OrderStatus.PICKED_UP)
@@ -846,6 +847,8 @@ def _watch_roster(session: Session, now: datetime) -> None:
                 f"⏰ Your {slot.kind} shift starts at {local_time(slot.start)}. Collect {the_bike} by "
                 f"{local_time(deadline)} at the latest. Send any message when you're at the office to start.",
                 optional=True,
+            ).use_template(
+                templates.SHIFT_REMINDER, slot.kind, local_time(slot.start), bike or "Your bike", local_time(deadline)
             )
             log(session, "shift_reminder", now, rider=rider, bike_id=slot.bike_id, key=slot.key)
         if now < slot.start:

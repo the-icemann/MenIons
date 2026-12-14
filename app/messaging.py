@@ -3,9 +3,9 @@ only after the database transaction commits, so nobody is told about something t
 rolls back.
 
 WhatsApp allows a normal message only within 24 hours of the person's last message to us.
-Outside that window an approved template is needed: if WHATSAPP_UPDATE_TEMPLATE is set, the
-message goes out through it; otherwise it is skipped and an admin alert records what was not
-sent.
+Outside that window an approved template is needed: the message's own one (app/whatsapp/templates.py)
+if WHATSAPP_TEMPLATES lists it, else WHATSAPP_UPDATE_TEMPLATE. With neither, the message is skipped
+and an admin alert records what was not sent.
 """
 
 from __future__ import annotations
@@ -19,11 +19,12 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.clock import utcnow
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.models import AdminAlert, Receipt
 from app.phones import mask_phone
 from app.whatsapp import build_provider
 from app.whatsapp.base import Section, WhatsAppProvider
+from app.whatsapp.templates import Template
 
 log = logging.getLogger(__name__)
 
@@ -58,23 +59,32 @@ class Outgoing:
     # A courtesy message: when it can't be sent (outside the window, no template), skip it
     # quietly instead of recording an admin alert.
     optional: bool = False
+    # What to send instead outside the window: the template and its values, in order.
+    template: tuple[Template, list[str]] | None = None
+
+    def use_template(self, template: Template, *values: object) -> None:
+        self.template = (template, [str(v) for v in values])
 
 
 @dataclass
 class Outbox:
     items: list[Outgoing] = field(default_factory=list)
 
-    def text(self, phone: str, body: str, *, receipt_id: int | None = None, optional: bool = False) -> None:
-        self.items.append(Outgoing(phone, "text", body[:MAX_TEXT], receipt_id=receipt_id, optional=optional))
+    def _add(self, item: Outgoing) -> Outgoing:
+        self.items.append(item)
+        return item
 
-    def buttons(self, phone: str, body: str, buttons: list[tuple[str, str]], *, optional: bool = False) -> None:
-        self.items.append(Outgoing(phone, "buttons", body[:MAX_BODY], buttons=buttons, optional=optional))
+    def text(self, phone: str, body: str, *, receipt_id: int | None = None, optional: bool = False) -> Outgoing:
+        return self._add(Outgoing(phone, "text", body[:MAX_TEXT], receipt_id=receipt_id, optional=optional))
 
-    def list(self, phone: str, body: str, button_label: str, sections: list[Section]) -> None:
-        self.items.append(Outgoing(phone, "list", body[:MAX_BODY], button_label=button_label, sections=sections))
+    def buttons(self, phone: str, body: str, buttons: list[tuple[str, str]], *, optional: bool = False) -> Outgoing:
+        return self._add(Outgoing(phone, "buttons", body[:MAX_BODY], buttons=buttons, optional=optional))
 
-    def location_request(self, phone: str, body: str, *, optional: bool = False) -> None:
-        self.items.append(Outgoing(phone, "location_request", body[:MAX_BODY], optional=optional))
+    def list(self, phone: str, body: str, button_label: str, sections: list[Section]) -> Outgoing:
+        return self._add(Outgoing(phone, "list", body[:MAX_BODY], button_label=button_label, sections=sections))
+
+    def location_request(self, phone: str, body: str, *, optional: bool = False) -> Outgoing:
+        return self._add(Outgoing(phone, "location_request", body[:MAX_BODY], optional=optional))
 
 
 def outbox(session: Session) -> Outbox:
@@ -95,6 +105,16 @@ def _template_text(body: str) -> str:
     # Template parameters may not contain newlines, tabs or more than four spaces in a row.
     flat = re.sub(r"\s*\n+\s*", " · ", body.strip())
     return re.sub(r"[\t ]{2,}", " ", flat)[:1000]
+
+
+def _as_template(item: Outgoing, settings: Settings) -> tuple[str, list[str]] | None:
+    """The approved template to send this message with, and its values. None if there isn't one."""
+    if item.template is not None and item.template[0].name in settings.approved_templates:
+        template, values = item.template
+        return template.name, [_template_text(v) or "-" for v in values]  # Meta refuses empty values
+    if settings.whatsapp_update_template:
+        return settings.whatsapp_update_template, [_template_text(item.body)]
+    return None
 
 
 def _send(provider: WhatsAppProvider, item: Outgoing) -> str:
@@ -122,11 +142,10 @@ def deliver(session: Session, items: list[Outgoing], now: datetime | None = None
         try:
             if in_free_window(session, item.phone, now):
                 _send(provider, item)
-            elif settings.whatsapp_update_template:
-                component = {"type": "body", "parameters": [{"type": "text", "text": _template_text(item.body)}]}
-                provider.send_template(
-                    item.phone, settings.whatsapp_update_template, settings.whatsapp_template_language, [component]
-                )
+            elif (approved := _as_template(item, settings)) is not None:
+                name, values = approved
+                component = {"type": "body", "parameters": [{"type": "text", "text": v} for v in values]}
+                provider.send_template(item.phone, name, settings.whatsapp_template_language, [component])
             else:
                 if not item.optional:
                     session.add(

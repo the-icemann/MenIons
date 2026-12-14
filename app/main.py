@@ -21,7 +21,7 @@ def create_app() -> FastAPI:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     production = settings.env == "production"
     app = FastAPI(
-        title="Men-Ions",
+        title="Menions",
         docs_url=None if production else "/docs",
         redoc_url=None,
         openapi_url=None if production else "/openapi.json",
