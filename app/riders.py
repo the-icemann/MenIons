@@ -117,16 +117,15 @@ def tell_applicant(session: Session, app: RiderApplication, rider: Rider | None)
     from app.bots.common import box
 
     if rider is not None:
-        box(session).buttons(
+        box(session).text(
             app.phone,
-            f"🎉 You're approved as a Menions rider, {rider.name}! The office will tell you your bike and shifts. "
-            "Tap *Go on shift* when you start work.",
-            [("r:on", "Go on shift")],
-            optional=True,
+            f"🎉 You're approved as a Menions rider, {rider.name}! The office will put you on the roster with a bike. "
+            "After that you'll get a message here an hour before each shift: tap *I'm at the office* when you "
+            "arrive, and your shift starts.",
         )
     else:
         box(session).text(
-            app.phone, f"Sorry, we can't take your rider application right now: {app.reason}", optional=True
+            app.phone, f"Sorry, we can't take your rider application right now: {app.reason}"
         )
 
 

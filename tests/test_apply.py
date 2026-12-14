@@ -131,7 +131,7 @@ def test_applying_from_first_message_to_approval(session, fake_provider):
 
     assert "Musa Kato" in body(say(session, ADMIN, "/applications"))
     out = say(session, ADMIN, f"/rider approve {applicant}")
-    assert "approved as a rider" in body(out, ADMIN) and ("r:on", "Go on shift") in buttons(out, applicant)
+    assert "approved as a rider" in body(out, ADMIN) and "tap *I'm at the office*" in body(out, applicant)
     rider = session.execute(select(Rider).where(Rider.phone == applicant)).scalar_one()
     assert rider.documents_checked_by == ADMIN and rider.privacy_accepted_at == application.privacy_accepted_at
     assert rider.national_id == "CM90001234ABCD" and application.status == ApplicationStatus.APPROVED

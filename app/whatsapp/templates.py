@@ -20,15 +20,16 @@ class Template:
     name: str
     body: str
     examples: tuple[str, ...]  # one per {{n}}; Meta's reviewer reads the message with these
-    quick_reply: str = ""
+    quick_replies: tuple[str, ...] = ()  # WhatsApp sends back the text of the one tapped
 
     def definition(self, language: str = "en") -> dict:
         """What is submitted to Meta for approval."""
         components: list[dict] = [
             {"type": "BODY", "text": self.body, "example": {"body_text": [list(self.examples)]}}
         ]
-        if self.quick_reply:
-            components.append({"type": "BUTTONS", "buttons": [{"type": "QUICK_REPLY", "text": self.quick_reply}]})
+        if self.quick_replies:
+            buttons = [{"type": "QUICK_REPLY", "text": label} for label in self.quick_replies]
+            components.append({"type": "BUTTONS", "buttons": buttons})
         return {
             "name": self.name,
             "language": language,
@@ -46,7 +47,7 @@ DELIVERY_LOCATION = Template(
     "Our rider needs your location to bring the parcel. Tap the button below to share it.\n\n"
     "We use your number and location only for this delivery. Privacy notice: {{4}} (Menions, Kampala)",
     ("Sarah", "Grace's Boutique", "MNI-1042", "https://api.menions.com/privacy"),
-    quick_reply="Share my location",
+    quick_replies=("Share my location",),
 )
 
 # order code, shop, rider, rider's phone. Not the delivery code: Meta refused a version with it
@@ -59,7 +60,7 @@ PARCEL_ON_THE_WAY = Template(
     "Phone: {{4}}\n\n"
     "Tap the button below to see your order details before the rider arrives.",
     ("MNI-1042", "Grace's Boutique", "John Okello", "0772 123456"),
-    quick_reply="See my order",
+    quick_replies=("See my order",),
 )
 
 # order code, "from <shop>" (to the customer) or "for <customer>" (to the shop)
@@ -107,14 +108,17 @@ SHOP_APPROVED = Template(
     ("Grace's Boutique", "Weekly Gold"),
 )
 
-# kind of shift, start, bike, latest collection time
-SHIFT_REMINDER = Template(
-    "menions_shift_reminder",
-    "Your Menions {{1}} shift starts at {{2}}.\n\n"
+# kind of shift, its hours, bike, latest collection time. Sent an hour before the shift, and again
+# before the collection deadline. The rider bot starts the shift on the first button only.
+SHIFT_TODAY = Template(
+    "menions_shift_today",
+    "Your Menions {{1}} shift today is {{2}}.\n\n"
     "Bike: {{3}}\n"
     "Collect it by: {{4}}\n\n"
-    "Reply to this message when you arrive at the office to start your shift.",
-    ("day", "07:00", "EV-01 (UFA123B)", "08:30"),
+    "Tap the first button when you arrive at the office to start your shift. If you can't work today, tap the "
+    "second button so the office knows.",
+    ("day", "07:00-14:00", "EV-01 (UFA123B)", "08:30"),
+    quick_replies=("I'm at the office", "I can't come"),
 )
 
 ALL = (
@@ -125,5 +129,5 @@ ALL = (
     PLAN_BALANCE,
     PLAN_ENDED,
     SHOP_APPROVED,
-    SHIFT_REMINDER,
+    SHIFT_TODAY,
 )

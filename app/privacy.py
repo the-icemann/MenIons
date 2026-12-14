@@ -40,7 +40,7 @@ from app.models import (
 )
 
 log = logging.getLogger(__name__)
-PRIVACY_UPDATED = "30 November 2026"
+PRIVACY_UPDATED = "14 December 2026"
 # FAILED counts as finished here: it only moves on if an admin reschedules it, which may never happen.
 CLOSED = (OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.FAILED)
 OPEN = tuple(s for s in OrderStatus if s not in CLOSED)

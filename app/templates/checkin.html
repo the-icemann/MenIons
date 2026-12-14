@@ -42,7 +42,8 @@
             method: "POST", headers: {"Content-Type": "application/json"},
             body: JSON.stringify({lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy})
           }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (body) {
-            if (body.ok) { say("Checked in ✅ You can go back to WhatsApp.", "ok"); button.hidden = true; }
+            if (body.ok && body.away) { say("You don't seem to be at the office yet. Check WhatsApp for a new link.", "err"); button.hidden = true; }
+            else if (body.ok) { say("Checked in ✅ You can go back to WhatsApp.", "ok"); button.hidden = true; }
             else if (body.error === "already_done") { say("You've already checked in. ✅", "ok"); button.hidden = true; }
             else if (body.error === "expired") { fail("This link has expired. Send any message on WhatsApp for a new one."); button.hidden = true; }
             else { fail("Something went wrong. Please try again."); }

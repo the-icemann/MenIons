@@ -45,7 +45,7 @@ def test_each_template_follows_metas_rules(template):
     assert numbers == list(range(1, len(template.examples) + 1))  # in order, one example each
     assert not re.match(r"\s*\{\{", template.body) and not re.search(r"\}\}[\s.!?]*$", template.body)
     assert re.fullmatch(r"[a-z0-9_]+", template.name) and len(template.body) <= 1024
-    assert len(template.quick_reply) <= 25
+    assert all(len(label) <= 25 for label in template.quick_replies)
     assert "Menions" in template.body and "Men-Ions" not in template.body
     assert template.definition()["category"] == "UTILITY"
 
@@ -91,10 +91,10 @@ def test_the_buttons_on_the_customer_templates_are_answered(session, provider):
     """WhatsApp sends back a template button's own text: the customer bot must act on it."""
     merchant, rider = make_merchant(session), make_rider(session)
     order = book(session, merchant)
-    out = tap(session, order.customer_phone, templates.DELIVERY_LOCATION.quick_reply)
+    out = tap(session, order.customer_phone, templates.DELIVERY_LOCATION.quick_replies[0])
     assert [m.kind for m in out if m.phone == order.customer_phone] == ["location_request"]
     advance(session, order, rider, OrderStatus.PICKED_UP)
-    out = tap(session, order.customer_phone, templates.PARCEL_ON_THE_WAY.quick_reply)
+    out = tap(session, order.customer_phone, templates.PARCEL_ON_THE_WAY.quick_replies[0])
     assert order.drop_code in "".join(m.body for m in out if m.phone == order.customer_phone)
 
 

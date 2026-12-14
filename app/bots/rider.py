@@ -1,12 +1,14 @@
 """Riders: shifts, accepting jobs, pickup and delivery with photos and the drop code.
 Riders never handle the customer's money: payment is between merchant and customer.
 
-Shifts (app/shifts.py): a rider's message starts their shift when it's due (with a GPS
-check-in link and a "Not working" button in case it wasn't meant to); a rostered rider
-confirms the state of the bike they take, and hands it back at the end with photos and the
-battery level."""
+Shifts (app/shifts.py): a rostered rider taps "I'm at the office" to start (with a GPS check-in
+link, and a "Not working" button in case it was a mistake) or "I can't come"; confirms the state
+of the bike they take, can report a problem with it at any time, and hands it back at the end with
+photos and the battery level. A plain message never starts a shift."""
 
 from __future__ import annotations
+
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,9 +16,11 @@ from sqlalchemy.orm import Session
 from app import eta, orders, shifts
 from app.bots import effects
 from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, maps_link, short, step_of, text_of
+from app.clock import kampala_date
+from app.config import get_settings
 from app.events import InboundEvent, MediaReceived
 from app.messaging import save_media
-from app.models import Conversation, Media, Merchant, Order, OrderStatus, Rider
+from app.models import Bike, Conversation, Media, Merchant, Order, OrderStatus, Rider
 from app.orders import DropCodeRejected, InvalidTransition, TransitionConditionFailed
 from app.privacy import privacy_link
 
@@ -27,6 +31,10 @@ FAIL_REASONS = [
     ("wrong_address", "Wrong address"),
     ("other", "Other problem"),
 ]
+
+
+# A button on a template sends back its own text instead of our id.
+TEMPLATE_CHOICES = {label: button_id for button_id, label in shifts.ARRIVAL_BUTTONS}
 
 
 def _rider(session: Session, phone: str) -> Rider:
@@ -61,9 +69,18 @@ def _shift_line(session: Session, rider: Rider) -> str:
 
 def show_menu(session: Session, conversation: Conversation, rider: Rider, intro: str = "") -> None:
     clear(conversation)
-    shift = _shift_line(session, rider)
+    body = (intro + "\n\n" if intro else "") + f"Hi {rider.name}. {_shift_line(session, rider)}"
+    shift = shifts.open_shift(session, rider)
+    if shift is not None and shift.bike_id and shifts.received(session, shift):
+        rows = [
+            {"id": "r:jobs", "title": "My jobs"},
+            {"id": "r:open", "title": "Available jobs"},
+            {"id": "r:bike_bad", "title": "Problem with the bike", "description": "Breakdown, accident or damage"},
+            {"id": "r:off", "title": "Go off shift", "description": "Hand the bike back at the office"},
+        ]
+        box(session).list(conversation.phone, body, "Menu", [{"title": "Your shift", "rows": rows}])
+        return
     toggle = ("r:off", "Go off shift") if rider.on_shift else ("r:on", "Go on shift")
-    body = (intro + "\n\n" if intro else "") + f"Hi {rider.name}. {shift}"
     box(session).buttons(conversation.phone, body, [toggle, ("r:jobs", "My jobs"), ("r:open", "Available jobs")])
 
 
@@ -89,13 +106,20 @@ def _no_jobs_reason(session: Session, rider: Rider, at) -> str:
     shift = shifts.open_shift(session, rider)
     if shift is None:
         return "📍 Tap *Go on shift* and check in first to see and take jobs."
-    if shifts.waiting_for_bike(session, shift):
-        bike = shifts.bike_label(session, shift.bike_id)
-        if shifts.held_by_other(session, shift) is not None:
-            return f"🛵 Waiting for {bike} to be handed back. We'll message you when it's here."
-        return f"🛵 Check {bike} over first: tap *Bike is fine* or *Report a problem*."
-    if not shifts.checked_in(session, rider, shift, at):
+    if shifts.away_from_office(session, rider, shift, at):
+        return "📍 Your check-in wasn't at the office. Open the newest link we sent you when you're there."
+    if get_settings().checkin_mode == "strict" and not shifts.checked_in(session, rider, shift, at):
         return "📍 Check in first (the link we sent you) to see and take jobs."
+    if shift.bike_id:
+        bike = shifts.bike_label(session, shift.bike_id)
+        if session.get(Bike, shift.bike_id).repair_since is not None:
+            return f"🔧 {bike} is out of use until the office says it's fixed, so no jobs for now. Please call them."
+        if shifts.waiting_for_bike(session, shift) and shifts.held_by_other(session, shift) is not None:
+            return f"🛵 Waiting for {bike} to be handed back. We'll message you when it's here."
+        if not shifts.received(session, shift):
+            return f"🛵 Check {bike} over first: tap *Bike is fine* or *Report a problem*."
+    elif not rider.own_bike:
+        return "🛵 You have no bike for this shift, so no jobs yet. Please call the office."
     return "Your shift is nearly over, so no new jobs. Finish what you have."
 
 
@@ -129,9 +153,7 @@ def _accept(session: Session, event: InboundEvent, conversation: Conversation, r
     if order is None:
         show_menu(session, conversation, rider)
         return
-    if shifts.open_shift(session, rider) is None:
-        announce_start(session, rider, shifts.start_shift(session, rider, event.received_at, "job"), can_undo=False)
-    if not shifts.can_get_offers(session, rider, event.received_at):
+    if not rider.on_shift or not shifts.can_get_offers(session, rider, event.received_at):
         show_menu(session, conversation, rider, _no_jobs_reason(session, rider, event.received_at))
         return
     try:
@@ -350,9 +372,94 @@ def announce_start(session: Session, rider: Rider, started: shifts.Started, *, c
                                           f"{local_phone(by.phone)}.")  # fmt: skip
             shifts.log(session, "bike_wait", shift.started_at, rider=rider, shift=shift, key=str(shift.id),
                        held_by_shift_id=other.id)  # fmt: skip
+        elif session.get(Bike, shift.bike_id).repair_since is not None:
+            out.text(rider.phone, f"🔧 {bike} is out for repair. The office has been told you're here: they'll give "
+                                  "you another bike or message you when it's fixed.")  # fmt: skip
+            shifts.notify_admins(session, f"🔧 {rider.name} is here for their {shift.kind} shift but {bike} is out for "
+                                          f"repair.\n{_other_bike(rider, shift)}\n"
+                                          f"Or once it's fixed: /bike fixed {shifts.bike_code(session, shift.bike_id)}")  # fmt: skip
         else:
             out.buttons(rider.phone, shifts.bike_intro(session, shift),
                         [("r:bike_ok", "✅ Bike is fine"), ("r:bike_bad", "⚠️ Report a problem")])  # fmt: skip
+
+
+def _other_bike(rider: Rider, shift) -> str:
+    to = local_phone(rider.phone).replace(" ", "")
+    return f"To move {rider.name} to another bike: /endshift {to}, then /startshift {to} BIKE"
+
+
+def _next_shift_text(session: Session, rider: Rider, at) -> str:
+    """For a rider with nothing to start now: when they can, or that they aren't rostered."""
+    if rider.rotation_group is None:
+        return "You have no bike or shifts yet. The office will put you on the roster and you'll get a message here."
+    today = kampala_date(at)
+    worked = shifts.already_worked(session, rider, shifts.slot_for(rider, today))
+    intro = "You've already worked your shift today. Call the office if you want to do more.\n\n" if worked else ""
+    for day in (today, today + timedelta(days=1)):
+        slot = shifts.slot_for(rider, day)
+        if day == today and (worked or shifts.said_cant_come(session, rider, slot)):
+            continue
+        if at < slot.start:
+            when = "today" if day == today else "tomorrow"
+            return (
+                f"{intro}Your next shift is the {slot.kind} shift, {when} at {shifts.local_time(slot.start)}. "
+                f"We'll message you at {shifts.local_time(shifts.opens_at(slot))}: tap *I'm at the office* when you arrive."
+            )
+    return "You have no shift to start now. Call the office if you think that's wrong."
+
+
+def arrival_prompt(session: Session, conversation: Conversation, rider: Rider, slot: shifts.Slot) -> None:
+    clear(conversation)
+    bike = shifts.bike_label(session, slot.bike_id) or "your bike"
+    box(session).buttons(
+        rider.phone,
+        f"Hi {rider.name}. Your {slot.kind} shift is {shifts.local_time(slot.start)}-{shifts.local_time(slot.end)} on "
+        f"{bike}. Tap *I'm at the office* when you're there to start it.",
+        shifts.ARRIVAL_BUTTONS,
+    )
+
+
+def _arrived(session: Session, conversation: Conversation, rider: Rider, at) -> None:
+    """"I'm at the office": start the rostered shift, if it's time."""
+    started = shifts.convert_to_slot(session, rider, at)
+    if started is None and shifts.open_shift(session, rider) is not None:
+        show_menu(session, conversation, rider, "You're already on shift.")
+        return
+    if started is None:
+        missed = shifts.missed_collection(session, rider, at)
+        if missed is not None:
+            show_menu(session, conversation, rider, missed_text(session, missed, rider))
+            return
+        if shifts.startable_slot(session, rider, at) is None:
+            show_menu(session, conversation, rider, _next_shift_text(session, rider, at))
+            return
+        started = shifts.start_shift(session, rider, at, "button")
+    clear(conversation)
+    announce_start(session, rider, started, can_undo=True)
+
+
+def _cant_come(session: Session, conversation: Conversation, rider: Rider, at) -> None:
+    slot = shifts.slot_for(rider, kampala_date(at))
+    if shifts.open_shift(session, rider) is not None:
+        show_menu(session, conversation, rider, "Your shift is already on. To stop, choose *Go off shift*.")
+        return
+    if slot is None or at >= slot.end or shifts.already_worked(session, rider, slot):
+        show_menu(session, conversation, rider, _next_shift_text(session, rider, at))
+        return
+    if not shifts.said_cant_come(session, rider, slot):
+        shifts.log(session, "cant_come", at, rider=rider, bike_id=slot.bike_id, actor="rider", key=slot.key)
+        shifts.notify_admins(
+            session,
+            f"🚫 {rider.name} can't come for today's {slot.kind} shift ({shifts.local_time(slot.start)}-"
+            f"{shifts.local_time(slot.end)}). Call them: {local_phone(rider.phone)}."
+            + shifts.cover_hint(shifts.bike_code(session, slot.bike_id)),
+        )  # fmt: skip
+    clear(conversation)
+    box(session).buttons(
+        rider.phone,
+        "OK, the office has been told you can't come today. If that changes, tap *I'm at the office* when you arrive.",
+        shifts.ARRIVAL_BUTTONS[:1],
+    )
 
 
 def _not_working(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider) -> None:
@@ -376,7 +483,7 @@ def _not_working(session: Session, event: InboundEvent, conversation: Conversati
             bike = shifts.bike_label(session, shift.bike_id)
             shifts.notify_admins(session, f"⚠️ {rider.name} tapped *Not working* for their {shift.kind} shift"
                                           + (f": {bike} has no rider." if bike else "."))  # fmt: skip
-    show_menu(session, conversation, rider, "OK, not counted as a shift. Tap *Go on shift* when you start work.")
+    show_menu(session, conversation, rider, "OK, not counted as a shift. Tap *Go on shift* when you arrive.")
 
 
 def _go_off(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider) -> None:
@@ -452,18 +559,22 @@ def bike_is_back(session: Session, bike_id: int, returned_by: int | None = None)
 
 def _bike_check(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, choice: str) -> None:
     shift = shifts.open_shift(session, rider)
-    if shift is None or not shift.bike_id or shifts.received(session, shift):
+    if shift is None or not shift.bike_id or (choice == "r:bike_ok" and shifts.received(session, shift)):
         show_menu(session, conversation, rider)
         return
     if shifts.held_by_other(session, shift) is not None:
         show_menu(session, conversation, rider, _no_jobs_reason(session, rider, event.received_at))
         return
     if choice == "r:bike_ok":
+        if session.get(Bike, shift.bike_id).repair_since is not None:
+            show_menu(session, conversation, rider, _no_jobs_reason(session, rider, event.received_at))
+            return
         shifts.record_receive(session, rider, shift, event.received_at, ok=True, note=None, photos=[])
         show_menu(session, conversation, rider, "👍 Noted: the bike is fine.")
         return
     go(conversation, "r:bike_problem", photos=[])
-    box(session).text(rider.phone, "What's wrong with the bike? Type it here, and send a photo too if you can.")
+    box(session).text(rider.phone, "If anyone is hurt, get help first and call the office.\n\n"
+                                  "What's wrong with the bike? Type it here, and send a photo too if you can.")
 
 
 def _bike_problem(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider) -> None:
@@ -482,20 +593,54 @@ def _bike_problem(session: Session, event: InboundEvent, conversation: Conversat
     if len(note) < 3:
         out.text(phone, "Please type what's wrong with the bike.")
         return
+    at_start = not shifts.received(session, shift)
     previous = shifts.last_return(session, shift.bike_id)
-    shifts.record_receive(session, rider, shift, event.received_at, ok=False, note=note[:500], photos=photos)
+    shifts.report_problem(session, rider, shift, event.received_at, note[:500], photos)
     by = session.get(Rider, previous.rider_id).name if previous else "nobody recorded"
+    busy = shifts.codes_in_progress(session, rider)
     shifts.notify_admins(
         session,
-        f"⚠️ {shifts.bike_label(session, shift.bike_id)}: {rider.name} reports a problem at the start of their shift: "
-        f"\"{note[:300]}\" ({len(photos)} photo(s)). Last handed back by {by}.",
+        f"⚠️ {shifts.bike_label(session, shift.bike_id)}: {rider.name} reports a problem "
+        f"{'at the start of' if at_start else 'during'} their shift: "
+        f"\"{note[:300]}\" ({len(photos)} photo(s)). "
+        + (f"Last handed back by {by}." if at_start else f"Call them: {local_phone(rider.phone)}.")
+        + (f"\nJobs in progress: {', '.join(busy)}." if busy else "")
+        + "\nNo new jobs on it until they say it's safe to ride.",
     )
-    show_menu(session, conversation, rider, "Thanks, the office has been told. Call them if you can't ride safely.")
+    go(conversation, "r:bike_safe")
+    out.buttons(
+        phone,
+        "Thanks, the office has been told. Can you still ride it *safely*?",
+        [("r:ride_ok", "Yes, it's safe"), ("r:ride_no", "No, not safe")],
+    )
+
+
+def _bike_safe(session: Session, event: InboundEvent, conversation: Conversation, rider: Rider, choice: str) -> None:
+    """The answer to "can you still ride it safely?". Until a yes, the bike stays out of use."""
+    shift = shifts.open_shift(session, rider)
+    bike = session.get(Bike, shift.bike_id) if shift is not None and shift.bike_id else None
+    if bike is None or bike.repair_by != f"rider:{rider.id}":  # answered already, or the office decides now
+        show_menu(session, conversation, rider)
+        return
+    label = shifts.bike_label(session, bike.id)
+    if choice == "r:ride_ok":
+        shifts.set_in_use(session, bike, event.received_at, actor="rider", rider=rider)
+        shifts.notify_admins(session, f"👍 {rider.name} says {label} is safe to ride and is carrying on.")
+        show_menu(session, conversation, rider, "👍 Noted. Ride carefully.")
+        return
+    shifts.notify_admins(
+        session,
+        f"🔧 {label} is NOT safe to ride, says {rider.name}. It's out of use until /bike fixed {bike.code}.\n"
+        f"Once it's back at the office: /bike back {bike.code}, then give {rider.name} another: "
+        f"/startshift {local_phone(rider.phone).replace(' ', '')} BIKE",
+    )
+    show_menu(session, conversation, rider, "Don't ride it. The office will call you about the bike and any parcel you have.")
 
 
 def handle_rider(session: Session, event: InboundEvent, conversation: Conversation) -> None:
     rider = _rider(session, conversation.phone)
     phone, choice = conversation.phone, choice_of(event)
+    choice = TEMPLATE_CHOICES.get(choice.replace("\u2019", "'"), choice)
 
     if not rider.active:
         box(session).text(phone, "Your rider account is not active. Please talk to the office.")
@@ -503,16 +648,26 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
     if rider.privacy_accepted_at is None:
         if choice == "r:agree":
             rider.privacy_accepted_at = event.received_at
-            show_menu(session, conversation, rider, "👍 Thank you. Go on shift to get job offers.")
+            slot = shifts.startable_slot(session, rider, event.received_at)
+            if slot is not None:
+                arrival_prompt(session, conversation, rider, slot)
+                return
+            show_menu(session, conversation, rider, "👍 Thank you."
+                      + (" Go on shift to get job offers." if rider.own_bike
+                         else " " + _next_shift_text(session, rider, event.received_at)))  # fmt: skip
             return
         box(session).buttons(phone, privacy_notice(rider.name), [("r:agree", "I agree")])
         return
     at = event.received_at
     shifts.touch(session, rider, at)
-    converted = shifts.convert_to_slot(session, rider, at)
-    if converted is not None:
-        announce_start(session, rider, converted, can_undo=False)
-    elif rider.on_shift and choice not in ("r:off", "r:notworking"):
+    slot = None if rider.on_shift else shifts.startable_slot(session, rider, at)
+    if choice == "r:here" or (choice == "r:on" and slot is not None):
+        _arrived(session, conversation, rider, at)
+        return
+    if choice == "r:cant":
+        _cant_come(session, conversation, rider, at)
+        return
+    if rider.on_shift and choice not in ("r:off", "r:notworking"):
         fresh = shifts.ensure_check_in(session, rider, at)
         if fresh is not None:
             box(session).text(rider.phone, shifts.check_in_prompt(fresh))
@@ -524,6 +679,9 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
         if missed is not None:
             show_menu(session, conversation, rider, missed_text(session, missed, rider))
             return
+        if not rider.own_bike:
+            show_menu(session, conversation, rider, _next_shift_text(session, rider, at))
+            return
         announce_start(session, rider, shifts.start_shift(session, rider, at, "button"), can_undo=False)
         show_menu(session, conversation, rider, "Job offers will come here.")
         _available(session, conversation, rider, at)
@@ -534,10 +692,15 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
     if choice == "r:notworking":
         _not_working(session, event, conversation, rider)
         return
-    if not choice.startswith("acc:") and shifts.should_autostart(session, rider, at):
-        announce_start(session, rider, shifts.start_shift(session, rider, at, "message"), can_undo=True)
-    elif missed is not None and not choice and not step_of(conversation, "r:"):
-        show_menu(session, conversation, rider, missed_text(session, missed, rider))
+    if not choice and not step_of(conversation, "r:"):
+        if slot is not None:
+            arrival_prompt(session, conversation, rider, slot)
+            return
+        if missed is not None:
+            show_menu(session, conversation, rider, missed_text(session, missed, rider))
+            return
+    if choice in ("r:ride_ok", "r:ride_no"):
+        _bike_safe(session, event, conversation, rider, choice)
         return
     if choice in ("r:bike_ok", "r:bike_bad"):
         _bike_check(session, event, conversation, rider, choice)
@@ -579,6 +742,10 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
             return
         if step == "r:bike_problem":
             _bike_problem(session, event, conversation, rider)
+            return
+        if step == "r:bike_safe":
+            box(session).buttons(phone, "Can you still ride the bike *safely*?",
+                                 [("r:ride_ok", "Yes, it's safe"), ("r:ride_no", "No, not safe")])  # fmt: skip
             return
         if step in ("r:pickup_photo", "r:delivery_photo"):
             _photo_step(session, event, conversation, rider, step)
