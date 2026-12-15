@@ -121,7 +121,9 @@ def _owner_guard(session: Session, request: Request, csrf: str, action: str) -> 
 
 
 def _back(to: str, msg: str) -> RedirectResponse:
-    """Back to a dashboard page. Only ever one of ours: never another site, nor //host."""
+    """Back to a dashboard page. Only ever one of ours: never another site, nor //host.
+    Callers build `to` from rows loaded from the database (merchant.id, app.id), never from
+    the URL they were called with."""
     if not to.startswith("/admin") or to.startswith("//") or "\\" in to:
         to = "/admin"
     return RedirectResponse(f"{to}?msg={quote(msg)}", status_code=303, headers=HEADERS)
@@ -433,17 +435,17 @@ def merchant_approve(
 ):
     signed = _approver_guard(session, request, csrf)
     now = utcnow()
+    merchant = _merchant(session, merchant_id)
     discard_outbox(session)
     try:
-        merchant = _merchant(session, merchant_id)
         start = shops.approve(session, merchant, signed.admin.email, now)
     except shops.ReviewError as exc:
         session.rollback()
-        return _back(f"/admin/merchants/{merchant_id}", str(exc))
+        return _back(f"/admin/merchants/{merchant.id}", str(exc))
     activity.record(session, request, "shop_approved", signed.admin.email, now,
                     shop=merchant.shop_name, merchant_id=merchant.id, plan=start.plan.name)  # fmt: skip
     _commit_and_send(session, now)
-    return _back(f"/admin/merchants/{merchant_id}", f"Approved: {start.plan.name} started.")
+    return _back(f"/admin/merchants/{merchant.id}", f"Approved: {start.plan.name} started.")
 
 
 @router.post("/merchants/{merchant_id}/reject")
@@ -460,19 +462,19 @@ def merchant_reject(
     merchant = _merchant(session, merchant_id)
     if shops.paid_by_hand(session, merchant) and returned_by_hand != "yes":
         return _back(
-            f"/admin/merchants/{merchant_id}", "They paid by hand: send the money back first, then tick the box."
+            f"/admin/merchants/{merchant.id}", "They paid by hand: send the money back first, then tick the box."
         )
     discard_outbox(session)
     try:
         refund = shops.reject(session, merchant, signed.admin.email, reason, now)
     except shops.ReviewError as exc:
         session.rollback()
-        return _back(f"/admin/merchants/{merchant_id}", str(exc))
+        return _back(f"/admin/merchants/{merchant.id}", str(exc))
     activity.record(session, request, "shop_turned_down", signed.admin.email, now,
                     shop=merchant.shop_name, merchant_id=merchant.id, reason=merchant.review_note)  # fmt: skip
     _commit_and_send(session, now)
     how = "recorded as sent back by hand" if refund.method == "manual" else "sent to pawaPay"
-    return _back(f"/admin/merchants/{merchant_id}", f"Turned down. Refund {how}.")
+    return _back(f"/admin/merchants/{merchant.id}", f"Turned down. Refund {how}.")
 
 
 # --- Hand payments: the dashboard's twin of /approve and /reject ---------------------------------
@@ -644,12 +646,12 @@ def application_decide(
         else:
             reason = " ".join(reason.split())
             if not reason:
-                return _back(f"/admin/applications/{app_id}", "Give a reason: the applicant is told it.")
+                return _back(f"/admin/applications/{app.id}", "Give a reason: the applicant is told it.")
             rider_apps.reject(session, app, signed.admin.email, reason, now)
             rider = None
     except rider_apps.ApplicationError as exc:
         session.rollback()
-        return _back(f"/admin/applications/{app_id}", str(exc))
+        return _back(f"/admin/applications/{app.id}", str(exc))
     activity.record(session, request, "rider_approved" if rider is not None else "rider_turned_down",
                     signed.admin.email, now, applicant=app.name, application_id=app.id,
                     reason=None if rider is not None else reason)  # fmt: skip
@@ -659,7 +661,7 @@ def application_decide(
         return _back(
             f"/admin/riders/{rider.id}", f"{rider.name} approved. Put them on the roster from WhatsApp: /roster"
         )
-    return _back(f"/admin/applications/{app_id}", "Turned down; they were told why.")
+    return _back(f"/admin/applications/{app.id}", "Turned down; they were told why.")
 
 
 # --- Money, receipts, conversations ------------------------------------------------------------
