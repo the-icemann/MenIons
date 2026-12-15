@@ -5,6 +5,6 @@ alembic==1.14.0
 psycopg[binary]==3.2.3
 pydantic-settings==2.6.1
 httpx==0.28.1
-jinja2==3.1.4
-python-multipart==0.0.20
+jinja2==3.1.6
+python-multipart==0.0.34
 segno==1.6.1

@@ -75,6 +75,10 @@ def check_in_page(request: Request, token: str, session: Session = Depends(get_s
     )
 
 
+# What the check-in page knows how to explain (templates/checkin.html).
+REFUSAL_CODES = ("already_done", "expired", "bad_position")
+
+
 @router.post("/c/{token}")
 def check_in_submit(token: str, position: Position, session: Session = Depends(get_session)):
     if not all(math.isfinite(v) for v in (position.lat, position.lng, position.accuracy or 0)):
@@ -88,7 +92,9 @@ def check_in_submit(token: str, position: Position, session: Session = Depends(g
         rider = shifts.record_check_in(session, ci, position.lat, position.lng, position.accuracy, now)
     except shifts.CheckInRefused as exc:
         session.commit()  # nothing was changed; releases the row lock
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=409, headers=NO_STORE)
+        # Only a known code reaches the browser, never an exception's text.
+        code = next((c for c in REFUSAL_CODES if exc.args and exc.args[0] == c), "refused")
+        return JSONResponse({"ok": False, "error": code}, status_code=409, headers=NO_STORE)
     if ci.at_office is False:
         _not_at_office(session, ci, rider, now)
         session.commit()
