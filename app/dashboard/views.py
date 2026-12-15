@@ -4,6 +4,7 @@ receipts and WhatsApp conversations."""
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 from datetime import datetime
 from pathlib import Path
@@ -112,6 +113,9 @@ def _owner_guard(session: Session, request: Request, csrf: str, action: str) -> 
 
 
 def _back(to: str, msg: str) -> RedirectResponse:
+    """Back to a dashboard page. Only ever one of ours: never another site, nor //host."""
+    if not to.startswith("/admin") or to.startswith("//") or "\\" in to:
+        to = "/admin"
     return RedirectResponse(f"{to}?msg={quote(msg)}", status_code=303, headers=HEADERS)
 
 
@@ -123,9 +127,10 @@ def _commit_and_send(session: Session, now: datetime) -> None:
 def _photo(raw: str | None) -> FileResponse:
     if not raw or raw.startswith(("http:", "https:", "whatsapp-media:")):
         raise HTTPException(status_code=404, detail="Not found")
-    folder = Path(get_settings().media_dir).resolve()
-    path = Path(raw).resolve()
-    if not path.is_relative_to(folder) or not path.is_file():
+    # Only files inside the media folder, whatever the stored path says (.., symlinks).
+    folder = os.path.realpath(get_settings().media_dir)
+    path = os.path.realpath(raw)
+    if not path.startswith(folder + os.sep) or not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="Not found")
     return FileResponse(path, media_type="image/jpeg", headers=HEADERS)
 

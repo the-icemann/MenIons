@@ -11,6 +11,7 @@ and an admin alert records what was not sent.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -181,10 +182,15 @@ def save_media(media_id: str, name: str) -> str:
         data = get_provider().download_media(media_id)
         folder = Path(get_settings().media_dir)
         folder.mkdir(parents=True, exist_ok=True)
-        safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:120] or "photo"  # part of it comes from the webhook
-        path = folder / f"{safe}.jpg"
-        path.write_bytes(data)
-        return str(path)
+        # Part of the name comes from the webhook: letters, digits, _ and - only, so it can't
+        # name another folder; and the result is checked to be inside the media folder anyway.
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", name)[:120] or "photo"
+        root = os.path.realpath(folder)
+        path = os.path.realpath(os.path.join(root, f"{safe}.jpg"))
+        if not path.startswith(root + os.sep):
+            raise ValueError("media name outside the media folder")
+        Path(path).write_bytes(data)
+        return path
     except Exception:  # noqa: BLE001
         log.warning("media %s not downloaded; keeping the reference", media_id)
         return f"whatsapp-media:{media_id}"
