@@ -240,7 +240,7 @@
     <div class="group">Security</div>
     <a href="/admin/activity" class="{{ 'on' if nav == 'activity' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M12 8v4l2.5 2"/></svg><span>Activity</span></a>
     <div class="foot">
-      <div class="me">{{ signed.admin.email }}<div class="role">{{ "Owner" if owner else "Staff · view only" }}</div></div>
+      <div class="me">{{ signed.admin.email }}<div class="role">{{ "Owner" if owner else "Admin · approves shops and riders, reads the rest" }}</div></div>
       <form method="post" action="/admin/logout"><button class="btn small" type="submit">Sign out</button></form>
     </div>
   </nav>

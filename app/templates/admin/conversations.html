@@ -13,10 +13,15 @@
     <button class="btn small" type="submit">Remove the inbox from the dashboard</button>
   </form>
   {% endif %}
+{% elif inbox_connected %}
+  <div class="panel">
+    <p style="margin:0">The Kapso inbox can send messages, so only owners have it. You can read any chat: open one with
+      <b>Read</b> below.{% if not can_read %} <span class="muted">(Reading needs Kapso set up as the WhatsApp provider.)</span>{% endif %}</p>
+  </div>
 {% else %}
   <div class="panel">
     <p style="margin-top:0">Show Kapso's inbox here: every WhatsApp conversation with the messages, buttons tapped and media, as Kapso sees them.</p>
-    {% if not owner %}<p class="small muted" style="margin:0">You have view-only access. Only an owner can connect it.</p>{% else %}
+    {% if not owner %}<p class="small muted" style="margin:0">Only an owner can connect it. You can still read each chat below.</p>{% else %}
     <form method="post" action="/admin/conversations/kapso">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% if can_connect %}
@@ -37,11 +42,11 @@
 {% endif %}
 
 <h2>What the bot is doing with each person</h2>
-<p class="small muted">The step each chat is on: where someone is in registering, booking, paying or a rider job. Messages themselves are in the inbox above.</p>
+<p class="small muted">The step each chat is on: where someone is in registering, booking, paying or a rider job. <b>Read</b> shows the messages (read-only); opening one is recorded in Activity.</p>
 <div class="panel scroll">
   {% if rows %}
   <table>
-    <thead><tr><th>Who</th><th>Role</th><th>Now</th><th>Step</th><th>Last message</th></tr></thead>
+    <thead><tr><th>Who</th><th>Role</th><th>Now</th><th>Step</th><th>Last message</th><th></th></tr></thead>
     <tbody>
     {% for c, name in rows %}
       <tr>
@@ -50,6 +55,7 @@
         <td>{{ label(c.step) }}</td>
         <td class="small muted">{{ c.step or "" }}</td>
         <td class="small" style="white-space:nowrap">{{ c.last_inbound_at | when }}</td>
+        <td><a class="btn small" href="/admin/conversations/{{ c.phone | urlencode }}">Read</a></td>
       </tr>
     {% endfor %}
     </tbody>

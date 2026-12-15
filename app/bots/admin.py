@@ -18,6 +18,7 @@ from app.bots import rider as rider_bot
 from app.bots.common import STATUS_LABELS, box, ctx, go, local_phone, ugx, when
 from app.clock import kampala_date
 from app.config import get_settings
+from app.dashboard import activity
 from app.events import InboundEvent
 from app.models import (
     ROTATION_GROUPS,
@@ -936,6 +937,11 @@ COMMANDS: dict[str, Callable] = {
     "alerts": cmd_alerts,
 }
 
+# Commands that only show something. Every other one goes in the dashboard's activity trace,
+# with who sent it (also /mydata: reading someone's personal data is worth a trace).
+LOOK_ONLY = frozenset({"help", "pending", "orders", "riders", "applications", "bikes", "shifts", "merchants",
+                       "reconcile"})  # fmt: skip
+
 AS_ROLES = {"merchant": Role.MERCHANT, "rider": Role.RIDER, "customer": Role.CUSTOMER, "unknown": Role.UNKNOWN}
 
 
@@ -969,9 +975,14 @@ def handle(session: Session, event: InboundEvent, conversation: Conversation, te
     if command is None:
         box(session).text(admin, f"Unknown command /{name}. Send /help")
         return
+    refused = None
     try:
         with session.begin_nested():
             reply = command(session, admin, args, event)
     except CommandError as exc:
-        reply = f"⚠️ {exc}"
+        reply = refused = f"⚠️ {exc}"
+    if name not in LOOK_ONLY:
+        # A forgotten person's number shouldn't outlive them in the trace: only its end is kept.
+        trace = f"/forget …{args[0][-3:]}" if name == "forget" and args else text
+        activity.record_command(session, admin, trace, event.received_at, refused=refused)
     box(session).text(admin, reply)

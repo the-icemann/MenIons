@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import logging
 import secrets
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -32,6 +33,7 @@ from app.models import (
     AdminUser,
     AppSetting,
     BikePhoto,
+    Conversation,
     Media,
     Merchant,
     Order,
@@ -99,8 +101,14 @@ def _form_guard(session: Session, request: Request, csrf: str) -> auth.Signed:
     return signed
 
 
+def _approver_guard(session: Session, request: Request, csrf: str) -> auth.Signed:
+    """Approving a shop or a rider: every admin may, owners included."""
+    return _form_guard(session, request, csrf)
+
+
 def _owner_guard(session: Session, request: Request, csrf: str, action: str) -> auth.Signed:
-    """Forms that take a decision: owners only. Staff trying one is recorded and reported."""
+    """Everything else that changes something (turning down, refunds, payments, the Kapso inbox):
+    owners only. An admin trying one is recorded and reported."""
     signed = _form_guard(session, request, csrf)
     if not auth.is_owner(signed.admin.email):
         now = utcnow()
@@ -418,7 +426,7 @@ def bike_photo(request: Request, photo_id: int, session: Session = Depends(get_s
 def merchant_approve(
     request: Request, merchant_id: int, csrf: str = Form(""), session: Session = Depends(get_session)
 ):
-    signed = _owner_guard(session, request, csrf, "approve a shop")
+    signed = _approver_guard(session, request, csrf)
     now = utcnow()
     discard_outbox(session)
     try:
@@ -618,7 +626,10 @@ def application_decide(
 ):
     if action not in ("approve", "reject"):
         raise HTTPException(status_code=404, detail="Not found")
-    signed = _owner_guard(session, request, csrf, "approve a rider" if action == "approve" else "turn down a rider")
+    if action == "approve":
+        signed = _approver_guard(session, request, csrf)
+    else:
+        signed = _owner_guard(session, request, csrf, "turn down a rider")
     now = utcnow()
     app = _application(session, app_id)
     discard_outbox(session)
@@ -679,10 +690,112 @@ def _kapso_embed(session: Session) -> str | None:
 def conversations(request: Request, session: Session = Depends(get_session)):
     signed = _page(session, request)
     s = get_settings()
+    owner = auth.is_owner(signed.admin.email)
+    embed = _kapso_embed(session)
     return _render(request, "conversations.html", {
         "signed": signed, "nav": "conversations", "rows": data.conversations(session),
-        "label": data.step_label, "embed": _kapso_embed(session), "csrf": signed.session.csrf_token,
+        "label": data.step_label, "csrf": signed.session.csrf_token,
+        # Kapso's inbox can send messages, and its address is the key to it: owners only.
+        "embed": embed if owner else None, "inbox_connected": embed is not None,
+        "can_read": kapso_readable(),
         "can_connect": s.whatsapp_provider == "kapso" and bool(s.kapso_api_key and s.whatsapp_phone_number_id),
+    })  # fmt: skip
+
+
+def kapso_readable() -> bool:
+    s = get_settings()
+    return s.whatsapp_provider == "kapso" and bool(s.kapso_api_key and s.whatsapp_phone_number_id)
+
+
+@dataclass
+class ChatMessage:
+    at: datetime | None
+    inbound: bool
+    text: str
+    status: str = ""
+
+
+def _kapso_time(m: dict) -> datetime | None:
+    raw = m.get("timestamp") or m.get("created_at") or (m.get("kapso") or {}).get("created_at")
+    try:
+        if isinstance(raw, int | float) or (isinstance(raw, str) and raw.isdigit()):
+            return datetime.fromtimestamp(int(raw), tz=UTC)
+        return datetime.fromisoformat(str(raw).replace("Z", "+00:00")) if raw else None
+    except ValueError:
+        return None
+
+
+def _kapso_text(m: dict) -> str:
+    """The words of a message, or what it was ([photo], a tapped button…)."""
+    kapso = m.get("kapso") or {}
+    kind = m.get("type") or m.get("message_type") or ""
+    text = (
+        (m.get("text") or {}).get("body") if isinstance(m.get("text"), dict) else m.get("text")
+    ) or kapso.get("content") or m.get("content")
+    if not text and kind == "interactive":
+        reply = (m.get("interactive") or {})
+        reply = reply.get("button_reply") or reply.get("list_reply") or {}
+        text = reply.get("title") and f"tapped: {reply['title']}"
+    if not text and kind == "button":
+        text = (m.get("button") or {}).get("text") and f"tapped: {m['button']['text']}"
+    if not text and kind == "template":
+        text = f"[template {(m.get('template') or {}).get('name', '')}]".replace(" ]", "]")
+    if not text and kind in ("image", "video", "audio", "document", "sticker", "location"):
+        caption = (m.get(kind) or {}).get("caption")
+        text = f"[{ {'image': 'photo'}.get(kind, kind)}]" + (f" {caption}" if caption else "")
+    return str(text or f"[{kind or 'message'}]")
+
+
+def kapso_messages(phone: str) -> list[ChatMessage]:
+    """The last 100 messages with one phone, oldest first, read from Kapso (we don't keep them).
+    TODO(kapso-docs): the message shape; Meta-style ({type, text: {body}, timestamp}) with a
+    'kapso' block ({direction, status, content}) and a flat shape are both read."""
+    s = get_settings()
+    response = httpx.get(
+        f"{KAPSO_PLATFORM}/whatsapp/messages",
+        headers={"X-API-Key": s.kapso_api_key},
+        params={"phone_number_id": s.whatsapp_phone_number_id, "phone_number": phone.lstrip("+"), "limit": 100},
+        timeout=15,
+    )
+    response.raise_for_status()
+    body = response.json()
+    items = body.get("data", body) if isinstance(body, dict) else body
+    out = []
+    for m in items if isinstance(items, list) else []:
+        kapso = m.get("kapso") or {}
+        direction = m.get("direction") or kapso.get("direction") or ""
+        out.append(ChatMessage(
+            at=_kapso_time(m), inbound=direction == "inbound", text=_kapso_text(m),
+            status=str(m.get("status") or kapso.get("status") or ""),
+        ))  # fmt: skip
+    out.sort(key=lambda c: c.at or datetime.min.replace(tzinfo=UTC))
+    return out
+
+
+@router.get("/conversations/{phone}", response_class=HTMLResponse)
+def chat_page(request: Request, phone: str, session: Session = Depends(get_session)):
+    """One person's WhatsApp messages, read-only, for everyone signed in. Who read whose chat
+    goes in the activity trace."""
+    signed = _page(session, request)
+    conversation = session.get(Conversation, phone)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    name = data.name_for(session, phone)
+    messages, error = [], ""
+    if not kapso_readable():
+        error = "Reading chats needs WHATSAPP_PROVIDER=kapso with KAPSO_API_KEY and WHATSAPP_PHONE_NUMBER_ID."
+    else:
+        try:
+            messages = kapso_messages(phone)
+        except (httpx.HTTPError, ValueError, AttributeError):
+            log.exception("Kapso messages")
+            error = "Kapso didn't answer. Try again in a minute."
+    now = utcnow()
+    activity.record(session, request, "chat_read", signed.admin.email, now, phone=phone, name=name)
+    session.commit()
+    return _render(request, "chat.html", {
+        "signed": signed, "nav": "conversations", "c": conversation, "name": name,
+        "messages": messages, "error": error,
     })  # fmt: skip
 
 

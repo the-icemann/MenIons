@@ -3,8 +3,9 @@
 {% block content %}
 <h1>Activity</h1>
 <p class="muted" style="margin-top:-16px;margin-bottom:24px">
-  Who signed in to this dashboard (or tried to), what each admin decided here, and who registered on WhatsApp.
-  Sign-ins and actions are kept {{ keep_days }} days.
+  Who did what, and when: sign-ins to this dashboard (and attempts), every decision taken here, whose chat was read,
+  every command sent to the bot from an admin phone, payments and refunds, and who registered on WhatsApp.
+  Sign-ins, actions and commands are kept {{ keep_days }} days.
 </p>
 
 <div class="tabs">
@@ -32,7 +33,7 @@
           {% endfor %}
         </td>
         <td class="small">
-          {% if r.ip %}{{ r.ip }}<div class="muted">{{ r.device }}</div>{% elif r.kind in ('shop_registered', 'rider_applied') %}<span class="muted">WhatsApp</span>{% else %}<span class="muted">-</span>{% endif %}
+          {% if r.ip %}{{ r.ip }}<div class="muted">{{ r.device }}</div>{% else %}<span class="muted">{{ r.source or "-" }}</span>{% endif %}
         </td>
       </tr>
     {% endfor %}

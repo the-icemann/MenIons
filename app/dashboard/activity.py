@@ -1,8 +1,11 @@
-"""The activity trace: who signed in to the dashboard (or tried to), who signed out, what each
-admin decided there, and who registered on WhatsApp (shops and rider applications).
+"""The activity trace, for owners and admins alike: who signed in to the dashboard (or tried to),
+who signed out, what each admin decided there, whose chat they read, every command sent to the
+bot from an admin phone, money in and out (pawaPay payments, refunds), and who registered on
+WhatsApp (shops and rider applications).
 
-Dashboard events are written to admin_events as they happen. Registrations are not copied:
-they are read from merchants.created_at and rider_applications.submitted_at.
+Dashboard events and WhatsApp commands are written to admin_events as they happen. The rest is
+not copied: registrations are read from merchants and rider_applications, money from deposits
+and refunds.
 
 Sign-ins and anything suspicious are also sent to ADMIN_PHONES on WhatsApp (ALERTS): queued in
 the session's outbox, so the caller sends them after committing (messaging.deliver)."""
@@ -20,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.clock import KAMPALA
 from app.config import get_settings
 from app.messaging import outbox
-from app.models import AdminEvent, Merchant, RiderApplication
+from app.models import AdminEvent, Deposit, DepositStatus, Merchant, PlanRequest, Refund, RiderApplication
 
 # Kept this long, whatever DATA_RETENTION_DAYS says: a year lets you look back at who had access.
 ADMIN_EVENT_DAYS = 365
@@ -44,11 +47,16 @@ KINDS: dict[str, tuple[str, str, str]] = {
     "rider_turned_down": ("turned down a rider", "bad", "actions"),
     "kapso_connected": ("connected Kapso inbox", "", "actions"),
     "kapso_removed": ("removed Kapso inbox", "", "actions"),
+    "chat_read": ("read a chat", "", "actions"),
+    "whatsapp_command": ("WhatsApp command", "", "whatsapp"),
+    "whatsapp_command_refused": ("WhatsApp command refused", "warn", "whatsapp"),
+    "payment_received": ("payment received", "ok", "money"),
+    "refund": ("refund", "warn", "money"),
     "shop_registered": ("shop registered", "", "registrations"),
     "rider_applied": ("rider applied", "", "registrations"),
 }
-GROUPS = [("", "Everything"), ("sign-ins", "Sign-ins"), ("actions", "Admin actions"),
-          ("registrations", "Registrations")]  # fmt: skip
+GROUPS = [("", "Everything"), ("sign-ins", "Sign-ins"), ("actions", "Dashboard actions"),
+          ("whatsapp", "WhatsApp commands"), ("money", "Money"), ("registrations", "Registrations")]  # fmt: skip
 
 
 # kind -> (WhatsApp text, optional). Optional ones are skipped quietly when WhatsApp can't deliver
@@ -67,7 +75,7 @@ ALERTS: dict[str, tuple[str, bool]] = {
         "If that wasn't them, their Google account may be in someone else's hands: "
         "remove them from ADMIN_EMAILS and ask them to change their Google password.", False),
     "two_step_reset": ("🔐 Dashboard: the authenticator app of {who} was reset from the command line · {time}", False),
-    "not_permitted": ("⚠️ Dashboard: {who} (staff) tried to {action}. Only owners can. · {time}", True),
+    "not_permitted": ("⚠️ Dashboard: {who} (admin) tried to {action}. Only owners can. · {time}", True),
 }
 # The same warning about the same address is sent at most once in this long.
 ALERT_QUIET = timedelta(minutes=30)
@@ -147,6 +155,7 @@ class Row:
     ip: str | None = None
     device: str = "-"
     detail: dict[str, Any] = field(default_factory=dict)
+    source: str = ""  # where it happened, when not a browser: WhatsApp, pawaPay
 
     @property
     def label(self) -> str:
@@ -157,26 +166,71 @@ class Row:
         return KINDS.get(self.kind, ("", "", ""))[1]
 
 
+def record_command(session: Session, phone: str, text: str, at: datetime, refused: str | None = None) -> None:
+    """A command sent to the bot from an admin phone (ADMIN_PHONES)."""
+    record(session, None, "whatsapp_command_refused" if refused else "whatsapp_command", None, at,
+           by=phone, command=text[:300], refused=refused and refused[:200])  # fmt: skip
+
+
+def _who(by: str | None) -> str:
+    from app.bots.common import local_phone
+
+    return local_phone(by) if by else "-"
+
+
 def timeline(session: Session, group: str = "", email: str = "", limit: int = 300) -> list[Row]:
-    """Newest first. group: '' (everything), 'sign-ins', 'actions' or 'registrations'."""
+    """Newest first. group: '' (everything), or a key of GROUPS. email: one admin's doings."""
     rows: list[Row] = []
-    if group != "registrations":
+    email = email.strip().lower()
+    if group not in ("registrations", "money"):
         q = select(AdminEvent).order_by(AdminEvent.at.desc(), AdminEvent.id.desc()).limit(limit)
         if group:
             q = q.where(AdminEvent.kind.in_([k for k, v in KINDS.items() if v[2] == group]))
         if email:
-            q = q.where(AdminEvent.email == email.strip().lower())
+            q = q.where(AdminEvent.email == email)
         for e in session.execute(q).scalars():
-            rows.append(Row(e.at, e.kind, e.email or "-", None, e.ip, device(e.user_agent), dict(e.detail or {})))
+            detail = dict(e.detail or {})
+            by = detail.pop("by", None)
+            rows.append(Row(e.at, e.kind, e.email or _who(by), None, e.ip, device(e.user_agent), detail,
+                            "WhatsApp" if by else ""))  # fmt: skip
+    if group in ("", "money"):
+        refunds = (
+            select(Refund, PlanRequest, Merchant)
+            .join(PlanRequest, PlanRequest.id == Refund.plan_request_id)
+            .join(Merchant, Merchant.id == PlanRequest.merchant_id)
+            .order_by(Refund.created_at.desc()).limit(limit)
+        )  # fmt: skip
+        if email:
+            refunds = refunds.where(Refund.requested_by == email)
+        for r, req, m in session.execute(refunds).all():
+            by = r.requested_by or "-"
+            source = "dashboard" if "@" in by else "WhatsApp" if by.startswith("+") else "system"
+            rows.append(Row(r.created_at, "refund", by if "@" in by else _who(by), f"/admin/merchants/{m.id}",
+                            detail={"shop": m.shop_name, "amount": f"UGX {r.amount_ugx:,}",
+                                    "how": "by hand" if r.method == "manual" else "pawaPay",
+                                    "status": r.status.lower(), "reason": r.reason, "reference": req.momo_reference},
+                            source=source))  # fmt: skip
+        if not email:
+            paid = (
+                select(Deposit, PlanRequest, Merchant)
+                .join(PlanRequest, PlanRequest.id == Deposit.plan_request_id)
+                .join(Merchant, Merchant.id == PlanRequest.merchant_id)
+                .where(Deposit.status == DepositStatus.COMPLETED, Deposit.completed_at.is_not(None))
+                .order_by(Deposit.completed_at.desc()).limit(limit)
+            )  # fmt: skip
+            for d, req, m in session.execute(paid).all():
+                rows.append(Row(d.completed_at, "payment_received", m.shop_name, f"/admin/merchants/{m.id}",
+                                detail={"amount": f"UGX {d.amount_ugx:,}", "plan": req.plan.replace("_", " "),
+                                        "reference": req.momo_reference}, source="pawaPay"))  # fmt: skip
     if group in ("", "registrations") and not email:
         shops = select(Merchant).where(~Merchant.phone.startswith("removed-"))
         for m in session.execute(shops.order_by(Merchant.created_at.desc()).limit(limit)).scalars():
             rows.append(Row(m.created_at, "shop_registered", m.shop_name, f"/admin/merchants/{m.id}",
-                            detail={"owner": m.owner_name, "phone": m.phone}))  # fmt: skip
+                            detail={"owner": m.owner_name, "phone": m.phone}, source="WhatsApp"))  # fmt: skip
         apps = select(RiderApplication).where(RiderApplication.purged_at.is_(None))
         for a in session.execute(apps.order_by(RiderApplication.submitted_at.desc()).limit(limit)).scalars():
             rows.append(Row(a.submitted_at, "rider_applied", a.name, f"/admin/applications/{a.id}",
-                            detail={"phone": a.phone, "status": a.status.lower()}))  # fmt: skip
+                            detail={"phone": a.phone, "status": a.status.lower()}, source="WhatsApp"))  # fmt: skip
     rows.sort(key=lambda r: r.at, reverse=True)
     return rows[:limit]
 
