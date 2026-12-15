@@ -700,3 +700,12 @@ def conversations(session: Session, limit: int = 200) -> list[tuple[Conversation
     names = dict(session.execute(select(Merchant.phone, Merchant.shop_name).where(Merchant.phone.in_(phones))).all())
     names.update(dict(session.execute(select(Rider.phone, Rider.name).where(Rider.phone.in_(phones))).all()))
     return [(c, names.get(c.phone, "")) for c in rows]
+
+
+def name_for(session: Session, phone: str) -> str:
+    """The shop or rider behind a phone, or ''."""
+    for col, key in ((Merchant.shop_name, Merchant.phone), (Rider.name, Rider.phone)):
+        name = session.execute(select(col).where(key == phone).limit(1)).scalar()
+        if name:
+            return name
+    return ""

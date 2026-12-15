@@ -130,8 +130,9 @@ class Settings(BaseSettings):
     # Google addresses allowed in (comma-separated). Each also sets up an authenticator app
     # on first sign-in. Empty: nobody can sign in.
     admin_emails: str = ""
-    # Of those, who may take decisions (approve or turn down shops and riders, refunds, the Kapso
-    # inbox). Everyone else in ADMIN_EMAILS is staff: they can see every page but change nothing.
+    # Of those, who may do everything: turn down shops and riders, refunds, confirm payments, the
+    # Kapso inbox (which can send messages). Everyone else in ADMIN_EMAILS is an admin: they may
+    # approve shops and riders, and only read everything else (chats read-only, from Kapso).
     # Owners are let in even if not repeated in ADMIN_EMAILS. Empty: every admin is an owner.
     owner_emails: str = ""
     # From Google Cloud Console -> APIs & Services -> Credentials -> OAuth client ID (Web).

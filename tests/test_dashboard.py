@@ -2,7 +2,9 @@
 
 import re
 from datetime import timedelta
+from urllib.parse import quote
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -256,7 +258,8 @@ def _admin_routes():
             if (method, route.path) not in SIGN_IN_ROUTES:
                 yield method, route.path.replace("{merchant_id}", "1").replace("{rider_id}", "1").replace(
                     "{app_id}", "1").replace("{index}", "0").replace("{kind}", "permit").replace("{action}", "approve").replace(
-                    "{request_id}", "1").replace("{order_id}", "1").replace("{media_id}", "1").replace("{photo_id}", "1")
+                    "{request_id}", "1").replace("{order_id}", "1").replace("{media_id}", "1").replace("{photo_id}", "1").replace(
+                    "{phone}", "%2B256700000001")
 
 
 def test_the_route_list_is_complete():
@@ -421,25 +424,140 @@ def templated(monkeypatch):
     monkeypatch.setattr(get_settings(), "whatsapp_update_template", "menions_update")
 
 
-def test_staff_see_everything_but_cannot_decide(web, session, monkeypatch, templated):
+def _as_admin(web, session, monkeypatch):
+    """Signed in as an admin who is not an owner."""
     monkeypatch.setattr(get_settings(), "admin_emails", f"{STAFF}")
     monkeypatch.setattr(get_settings(), "owner_emails", EMAIL)
     monkeypatch.setattr(auth, "google_email", lambda code: STAFF)
     signed_in(web, session)
+
+
+def _application(session):
+    application = RiderApplication(
+        phone=phone(), status="SUBMITTED", name="Okello Peter", permit_number="DL7654321",
+        national_id="CM90001234ABCD", privacy_accepted_at=utcnow(), submitted_at=utcnow(), review_token="t" * 32,
+    )  # fmt: skip
+    session.add(application)
+    session.flush()
+    return application
+
+
+def test_admins_can_approve_a_shop_but_not_turn_one_down(web, session, monkeypatch, templated):
+    _as_admin(web, session, monkeypatch)
     merchant, _ = _held_shop(session)
     page = web.get(f"/admin/merchants/{merchant.id}")
-    assert page.status_code == 200 and "Staff · view only" in page.text
-    assert "Approve and start the plan" not in page.text and "view-only access" in page.text
+    assert page.status_code == 200 and "Admin · approves shops and riders" in page.text
+    assert "Approve and start the plan" in page.text and "Turn down and refund" not in page.text
 
-    token = session.execute(select(AdminSession)).scalar_one().csrf_token  # staff pages have no form
-    blocked = web.post(f"/admin/merchants/{merchant.id}/approve", data={"csrf": token})
+    token = csrf(page.text)
+    blocked = web.post(f"/admin/merchants/{merchant.id}/reject",
+                       data={"csrf": token, "reason": "x", "returned_by_hand": "yes"})  # fmt: skip
     assert blocked.status_code == 403
     session.refresh(merchant)
     assert merchant.status == MerchantStatus.PENDING
     event = session.execute(select(AdminEvent).where(AdminEvent.kind == "not_permitted")).scalar_one()
-    assert event.email == STAFF and event.detail["action"] == "approve a shop"
-    assert any("helper@menions.test (staff) tried to approve a shop" in t for t in _texts())
-    assert "connect it" in web.get("/admin/conversations").text
+    assert event.email == STAFF and event.detail["action"] == "turn down a shop and refund it"
+    assert any("helper@menions.test (admin) tried to turn down a shop" in t for t in _texts())
+
+    done = web.post(f"/admin/merchants/{merchant.id}/approve", data={"csrf": token})
+    assert "Approved" in done.text
+    session.refresh(merchant)
+    assert merchant.status == MerchantStatus.ACTIVE and merchant.reviewed_by == STAFF
+    trace = web.get("/admin/activity").text
+    assert "approved a shop" in trace and STAFF in trace
+
+
+def test_admins_can_approve_a_rider_but_not_turn_one_down(web, session, monkeypatch):
+    _as_admin(web, session, monkeypatch)
+    first, second = _application(session), _application(session)
+    page = web.get(f"/admin/applications/{first.id}").text
+    assert "Approve rider" in page and "Turn down" not in page and "Only an owner can turn a rider down" in page
+    blocked = web.post(f"/admin/applications/{first.id}/reject", data={"csrf": csrf(page), "reason": "bad permit"})
+    assert blocked.status_code == 403 and first.status == "SUBMITTED"
+    web.post(f"/admin/applications/{second.id}/approve", data={"csrf": csrf(page)})
+    assert second.status == "APPROVED" and second.decided_by == STAFF
+
+
+def test_admins_read_chats_but_never_get_the_kapso_inbox(web, session, monkeypatch):
+    from app.dashboard import views
+    from app.models import AppSetting, Conversation
+
+    monkeypatch.setattr(get_settings(), "whatsapp_provider", "kapso")
+    monkeypatch.setattr(get_settings(), "kapso_api_key", "key")
+    monkeypatch.setattr(get_settings(), "whatsapp_phone_number_id", "123")
+    session.add(AppSetting(key=views.KAPSO_EMBED_KEY, value="https://inbox.kapso.ai/embed/secret"))
+    merchant = make_merchant(session)
+    session.add(Conversation(phone=merchant.phone, role="merchant", context={}))
+    session.flush()
+    asked = []
+
+    def fake_get(url, headers, params, timeout):
+        asked.append(params)
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"data": [
+            {"type": "text", "text": {"body": "Book a drop"}, "timestamp": "1765800000", "kapso": {"direction": "inbound"}},
+            {"type": "interactive", "interactive": {"button_reply": {"title": "Kampala"}}, "timestamp": "1765800060",
+             "kapso": {"direction": "inbound"}},
+            {"type": "image", "image": {"caption": "the parcel"}, "created_at": "2025-12-15T12:02:00Z",
+             "direction": "outbound", "status": "read"},
+        ]})  # fmt: skip
+
+    monkeypatch.setattr(views.httpx, "get", fake_get)
+    _as_admin(web, session, monkeypatch)
+    page = web.get("/admin/conversations").text
+    assert "embed/secret" not in page and "only owners have it" in page
+    assert "connect it" not in page and f"/admin/conversations/{quote(merchant.phone)}" in page
+
+    chat = web.get(f"/admin/conversations/{quote(merchant.phone)}").text
+    assert "Book a drop" in chat and "tapped: Kampala" in chat and "[photo] the parcel" in chat
+    assert chat.index("Book a drop") < chat.index("[photo] the parcel")
+    assert "<form" not in chat.split("<main")[-1] and asked[0]["phone_number"] == merchant.phone.lstrip("+")
+    event = session.execute(select(AdminEvent).where(AdminEvent.kind == "chat_read")).scalar_one()
+    assert event.email == STAFF and event.detail["phone"] == merchant.phone
+    assert "read a chat" in web.get("/admin/activity").text
+
+    # The token-like Kapso address can't be changed or removed by an admin either.
+    token = session.execute(select(AdminSession)).scalar_one().csrf_token
+    assert web.post("/admin/conversations/kapso/remove", data={"csrf": token}).status_code == 403
+
+
+def test_owners_get_the_kapso_inbox(web, session):
+    from app.dashboard import views
+    from app.models import AppSetting
+
+    session.add(AppSetting(key=views.KAPSO_EMBED_KEY, value="https://inbox.kapso.ai/embed/secret"))
+    session.flush()
+    signed_in(web, session)
+    assert '<iframe class="inbox" src="https://inbox.kapso.ai/embed/secret"' in web.get("/admin/conversations").text
+
+
+def test_whatsapp_commands_and_money_are_in_the_activity_trace(web, session):
+    from tests.test_bots import ADMIN, say
+
+    merchant = make_merchant(session)
+    number = merchant.phone  # /forget renames it
+    say(session, ADMIN, "/orders")  # only looks: not recorded
+    say(session, ADMIN, f"/suspend {number}")
+    say(session, ADMIN, "/suspend 0700000000")  # refused: no such shop
+    say(session, ADMIN, f"/forget {number}")
+    kinds = [(e.kind, e.detail.get("command")) for e in session.execute(select(AdminEvent).order_by(AdminEvent.id)).scalars()]
+    assert ("whatsapp_command", f"/suspend {number}") in kinds
+    assert any(k == "whatsapp_command_refused" for k, _ in kinds)
+    assert not any(c and c.startswith("/orders") for _, c in kinds)
+    assert [c for _, c in kinds if c and "forget" in c] == [f"/forget …{number[-3:]}"]  # number not kept
+
+    held, request = _held_shop(session)
+    from app import billing
+
+    billing.request_refund(session, request, "shop closed", ADMIN, utcnow())
+    session.add(Deposit(deposit_id="d" * 36, plan_request_id=request.id, payer_phone=held.phone,
+                        provider="MTN_MOMO_UGA", amount_ugx=1000, status="COMPLETED", completed_at=utcnow()))  # fmt: skip
+    session.flush()
+    signed_in(web, session)
+    trace = web.get("/admin/activity").text
+    assert "WhatsApp command" in trace and "/suspend" in trace and "refund" in trace and "payment received" in trace
+    money = web.get("/admin/activity?group=money").text
+    assert "shop closed" in money and "UGX 1,000" in money and "/suspend" not in money
+    assert "/suspend" in web.get("/admin/activity?group=whatsapp").text
 
 
 def test_owners_get_in_without_being_repeated_in_admin_emails(web, session, monkeypatch):

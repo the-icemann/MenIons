@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Chat · {{ name or (c.phone | phone) }}{% endblock %}
+{% block head %}<style>
+  .chat { display: flex; flex-direction: column; gap: 8px; }
+  .bubble { max-width: 75%; padding: 8px 12px; border-radius: var(--radius); border: 1px solid var(--line);
+            white-space: pre-wrap; overflow-wrap: anywhere; }
+  .bubble.in { align-self: flex-start; background: var(--line-soft); }
+  .bubble.out { align-self: flex-end; background: var(--bg); }
+  .bubble .meta { display: block; margin-top: 4px; }
+</style>{% endblock %}
+{% block content %}
+<p class="small"><a href="/admin/conversations">← Conversations</a></p>
+<h1>{{ name or (c.phone | phone) }} <span class="pill">{{ c.role.replace('_', ' ') }}</span></h1>
+<p class="muted" style="margin-top:-16px;margin-bottom:24px">
+  {% if name %}{{ c.phone | phone }} · {% endif %}Read-only: the last 100 messages, as Kapso has them.
+  {% if owner %}Reply from the Kapso inbox.{% endif %}
+</p>
+
+{% if error %}<div class="flash">{{ error }}</div>{% endif %}
+<div class="panel">
+  {% if messages %}
+  <div class="chat">
+    {% for m in messages %}
+    <div class="bubble {{ 'in' if m.inbound else 'out' }}">{{ m.text }}<span class="meta small muted">{{ "them" if m.inbound else "us" }} · {{ m.at | when }}{% if m.status and not m.inbound %} · {{ m.status }}{% endif %}</span></div>
+    {% endfor %}
+  </div>
+  {% elif not error %}<p class="muted" style="margin:0">No messages.</p>{% endif %}
+</div>
+{% endblock %}
