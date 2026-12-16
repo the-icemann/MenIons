@@ -93,6 +93,9 @@ def _card(a: AdminAlert) -> Card:
     if kind == "drop_code_locked":
         return card("bad", "Delivery code locked", f"{d.get('attempts', 3)} wrong codes. Call the customer, then /unlock.",  # noqa: E501
                     order)  # fmt: skip
+    if kind == "area_review":
+        outside = f"The customer is {d.get('metres_outside', '?')} m outside the area."
+        return card("warn", "Just outside Kampala", f"{outside} Allow or refuse it in Approvals.", order)
     if kind == "no_rider_on_shift":
         return card("warn", "No rider on shift", "An order is ready but no rider could be offered it.", order)
     if kind == "job_stuck":

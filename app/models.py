@@ -68,6 +68,15 @@ class Role(StrEnum):
     UNKNOWN = "unknown"
 
 
+class AreaCheck(StrEnum):
+    """An order's delivery location against the service area (app/service_area.py)."""
+
+    REVIEW = "review"  # just outside Kampala: waiting for an owner or admin
+    ALLOWED = "allowed"  # just outside, and an owner or admin allowed it
+    REFUSED = "refused"  # just outside, and an owner or admin refused it
+    OUTSIDE = "outside"  # too far outside: refused automatically
+
+
 class ApplicationStatus(StrEnum):
     SUBMITTED = "SUBMITTED"
     APPROVED = "APPROVED"
@@ -412,6 +421,7 @@ class Order(Base):
         CheckConstraint(_one_of("status", OrderStatus), name="status"),
         CheckConstraint("cod_ugx >= 0", name="cod_not_negative"),
         CheckConstraint("drop_code ~ '^[0-9]{4}$'", name="drop_code_four_digits"),
+        CheckConstraint(_one_of("area_check", AreaCheck), name="area_check"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -438,6 +448,8 @@ class Order(Base):
     drop_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Which drop it used: "plan" or "bonus" (a thank-you drop). NULL when it holds none.
     drop_kind: Mapped[str | None] = mapped_column(String(8))
+    # NULL: the location is inside Kampala (or not shared yet). Otherwise an AreaCheck.
+    area_check: Mapped[str | None] = mapped_column(String(8), index=True)
     created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
     # Set when the data clean-up removed the customer's pin, directions and the photos.

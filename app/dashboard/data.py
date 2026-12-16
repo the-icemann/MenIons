@@ -10,12 +10,13 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.orm import Session
 
-from app import plans
+from app import plans, service_area
 from app.billing import AUTO_PREFIX
 from app.clock import KAMPALA, kampala_date, kampala_day_bounds
 from app.models import (
     AdminAlert,
     ApplicationStatus,
+    AreaCheck,
     Bike,
     BikeCheck,
     BikePhoto,
@@ -144,6 +145,23 @@ class Overview:
     open_orders: int
     delivered_today: int
     alerts: list[AdminAlert] = field(default_factory=list)
+
+
+@dataclass
+class AreaReview:
+    order: Order
+    shop: Merchant
+    check: service_area.Check
+
+
+def area_reviews(session: Session) -> list[AreaReview]:
+    """Deliveries whose customer is just outside the service area: an owner or admin decides."""
+    rows = session.execute(
+        select(Order, Merchant).join(Merchant, Merchant.id == Order.merchant_id)
+        .where(Order.status == OrderStatus.BOOKED, Order.area_check == AreaCheck.REVIEW)
+        .order_by(Order.updated_at, Order.id)
+    ).all()  # fmt: skip
+    return [AreaReview(o, m, service_area.check(o.drop_lat, o.drop_lng)) for o, m in rows if o.drop_lat is not None]
 
 
 def payments_to_confirm(session: Session) -> list[tuple[PlanRequest, Merchant]]:

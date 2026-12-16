@@ -19,20 +19,24 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import billing, plans
+from app import billing, orders, plans, service_area
 from app import merchants as shops
 from app import riders as rider_apps
 from app.bots import admin as admin_bot
-from app.bots.common import STATUS_LABELS, local_phone, ugx
+from app.bots import customer as customer_bot
+from app.bots import effects
+from app.bots.common import STATUS_LABELS, box, local_phone, ugx
 from app.clock import KAMPALA, utcnow
 from app.config import get_settings
 from app.dashboard import activity, alerts, auth, data, totp
 from app.db import get_session
 from app.messaging import deliver, discard_outbox, refetch_media, take_outbox
 from app.models import (
+    Actor,
     AdminSession,
     AdminUser,
     AppSetting,
+    AreaCheck,
     BikePhoto,
     Conversation,
     Media,
@@ -311,7 +315,8 @@ def approvals(request: Request, session: Session = Depends(get_session)):
     held = shops.awaiting_review(session)
     return _render(request, "approvals.html", {
         "signed": signed, "nav": "approvals", "shops": held, "applications": waiting, "decided": decided,
-        "payments": data.payments_to_confirm(session),
+        "payments": data.payments_to_confirm(session), "area_reviews": data.area_reviews(session),
+        "csrf": signed.session.csrf_token,
         "held_requests": {m.id: data.merchant_detail(session, m, utcnow()).held for m in held},
     })  # fmt: skip
 
@@ -350,6 +355,8 @@ def merchant_page(request: Request, merchant_id: int, session: Session = Depends
         "by_hand": shops.paid_by_hand(session, merchant), "csrf": signed.session.csrf_token,
         "claimed": claimed, "claimed_plan": plans.get_plan(claimed.plan) if claimed else None,
         "base": get_settings().public_base_url.rstrip("/"),
+        "pickup_area": service_area.check(merchant.pickup_lat, merchant.pickup_lng)
+        if merchant.pickup_lat is not None else None,
     })  # fmt: skip
 
 
@@ -408,9 +415,52 @@ def order_list(
 def order_page(request: Request, order_id: int, session: Session = Depends(get_session)):
     signed = _page(session, request)
     order = _order(session, order_id)
+    area = service_area.check(order.drop_lat, order.drop_lng) if order.drop_lat is not None else None
     return _render(request, "order.html", {
         "signed": signed, "nav": "orders", "o": order, "d": data.order_detail(session, order), "labels": STATUS_LABELS,
+        "area": area, "area_name": service_area.AREA_NAME, "csrf": signed.session.csrf_token,
     })  # fmt: skip
+
+
+@router.post("/orders/{order_id}/area/{action}")
+def order_area_decide(
+    request: Request, order_id: int, action: str, csrf: str = Form(""), session: Session = Depends(get_session)
+):
+    """A customer just outside the service area: deliver anyway (allow), or cancel and give the
+    shop its drop back (refuse). Owners and admins alike."""
+    signed = _approver_guard(session, request, csrf)
+    if action not in ("allow", "refuse"):
+        raise HTTPException(status_code=404, detail="Not found")
+    order = _order(session, order_id)
+    back = f"/admin/orders/{order.id}"
+    if order.status != OrderStatus.BOOKED or order.area_check != AreaCheck.REVIEW:
+        return _back(back, "Already decided.")
+    merchant = session.get(Merchant, order.merchant_id)
+    now = utcnow()
+    email = signed.admin.email
+    discard_outbox(session)
+    try:
+        if action == "allow":
+            order.area_check = AreaCheck.ALLOWED
+            side_effects = orders.transition(session, order, OrderStatus.READY, Actor.ADMIN, actor_id=email, at=now,
+                                             data={"area": "allowed"})  # fmt: skip
+            box(session).text(order.customer_phone, customer_bot.ready_text(
+                order, merchant, thanks="✅ Good news: we can deliver to your location."))  # fmt: skip
+        else:
+            order.area_check = AreaCheck.REFUSED
+            side_effects = orders.transition(session, order, OrderStatus.CANCELLED, Actor.ADMIN, actor_id=email,
+                                             at=now, data={"reason": "outside_service_area"})  # fmt: skip
+    except (orders.InvalidTransition, orders.TransitionConditionFailed) as exc:
+        session.rollback()
+        return _back(back, str(exc))
+    effects.run(session, side_effects)
+    check = service_area.check(order.drop_lat, order.drop_lng)
+    activity.record(session, request, "area_allowed" if action == "allow" else "area_refused", email, now,
+                    order=order.code, shop=merchant.shop_name, outside=check.distance_text)  # fmt: skip
+    _commit_and_send(session, now)
+    if action == "allow":
+        return _back(back, "Allowed: the customer has their code and riders are being offered the job.")
+    return _back(back, "Refused: cancelled, the shop got its drop back, and both were told.")
 
 
 @router.get("/orders/{order_id}/photos/{media_id}")

@@ -364,6 +364,7 @@ git-ignored.
 | `JOB_UNACCEPTED_MINUTES`, `JOB_PICKUP_MINUTES`, `JOB_DELIVERY_MINUTES` | When the office is told a job isn't moving (default 15, 45, 90; 0: never) |
 | `SHIFT_LOCATION_MINUTES` | During a shift, ask for the rider's location this often (default 120, 0: never) |
 | `OFFICE_LOCATION`, `OFFICE_RADIUS_M` | The office's pin as `latitude,longitude`, and how near riders must be to check in (default empty: not compared; 300 m) |
+| `SERVICE_AREA_EDGE_M` | Deliveries and shops must be in Kampala's five divisions or along Entebbe Road to Kajjansi (`app/data/service_area.geojson`). A location up to this far outside waits for an owner or admin (dashboard → Approvals); further is refused and the drop given back (default 2000 m) |
 | `SPIRO_EMERGENCY_PHONE` | Spiro's number for a stolen bike, shown in the "possibly missing" alert |
 | `CHECKIN_MODE` | `soft` (default: ask) or `strict` (no new offers until checked in) |
 | `ADMIN_EMAILS` | Google addresses allowed into the dashboard (comma-separated) |
