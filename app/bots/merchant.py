@@ -8,7 +8,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import billing, merchants, orders, payments, plans
+from app import billing, merchants, orders, payments, plans, service_area
 from app.bots import apply, effects
 from app.bots.common import (
     STATUS_LABELS,
@@ -152,6 +152,15 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
     elif step == "onb:pin":
         if not isinstance(event, LocationShared):
             out.location_request(phone, "Please share your shop's location: tap *Send location*, or 📎 → Location.")
+            return
+        area = service_area.check(event.lat, event.lng)
+        if area.where == service_area.Where.OUTSIDE:
+            out.location_request(
+                phone,
+                f"Sorry, that location is {area.distance_text} outside the area we serve: "
+                f"{service_area.AREA_NAME}. We pick up from shops in that area only, for now.\n\n"
+                "If your shop is in that area, share its location again while you're there.",
+            )
             return
         go(conversation, "onb:landmark", lat=event.lat, lng=event.lng)
         out.text(
@@ -611,7 +620,8 @@ def _start_booking(session: Session, conversation: Conversation, merchant: Merch
     how = (
         "📦 *New delivery.* Who is it for?\n\n"
         "• Share their contact: 📎 → *Contact*\n"
-        "• Or type the *customer's name*"
+        "• Or type the *customer's name*\n\n"
+        f"_We deliver within {service_area.AREA_NAME}._"
     )
     recent = _recent_customers(session, merchant)
     if recent:
@@ -921,6 +931,7 @@ HELP = (
     "3. A rider picks up from your shop and delivers. Your customer gives the rider a 4-digit code.\n"
     "4. You get a receipt for every step.\n\n"
     "We only deliver: payment for the goods is between you and your customer.\n\n"
+    f"Where: {service_area.AREA_NAME}. A customer further out is told, and you get the drop back.\n\n"
     "Each delivery uses one drop from your plan. Cancelled before pickup? The drop comes back."
 )
 

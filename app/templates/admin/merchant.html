@@ -83,7 +83,8 @@
       <dt>WhatsApp</dt><dd><a href="https://wa.me/{{ m.phone.lstrip('+') }}" rel="noopener" target="_blank">{{ m.phone | phone }}</a></dd>
       <dt>Sells</dt><dd>{{ m.sells or "-" }}</dd>
       <dt>Deliveries a day</dt><dd>{{ m.expected_daily_drops or "-" }}</dd>
-      <dt>Pickup</dt><dd>{{ m.pickup_text or "-" }}</dd>
+      <dt>Pickup</dt><dd>{{ m.pickup_text or "-" }}{% if pickup_area and pickup_area.metres_outside %}
+        <div><span class="pill warn">{{ pickup_area.distance_text }} outside our area</span></div>{% endif %}</dd>
       <dt>TIN</dt><dd>{{ m.tin or "none" }}</dd>
       <dt>Registered</dt><dd>{{ m.created_at | when }}</dd>
       {% if m.reviewed_at %}<dt>Reviewed</dt><dd>{{ m.reviewed_at | when }} by {{ m.reviewed_by }}</dd>{% endif %}

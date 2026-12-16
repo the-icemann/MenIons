@@ -119,13 +119,13 @@ def test_every_move_outside_the_table_raises_invalid_transition(session):
 
 def test_the_table_is_exactly_this(session):
     assert orders.TRANSITIONS == {
-        ("BOOKED", "READY"): {"customer"},
+        ("BOOKED", "READY"): {"customer", "admin"},
         ("READY", "ASSIGNED"): {"rider", "admin"},
         ("ASSIGNED", "PICKED_UP"): {"rider"},
         ("PICKED_UP", "DELIVERED"): {"rider"},
         ("PICKED_UP", "FAILED"): {"rider"},
         ("FAILED", "READY"): {"admin"},
-        ("BOOKED", "CANCELLED"): {"merchant", "admin"},
+        ("BOOKED", "CANCELLED"): {"merchant", "admin", "system"},
         ("READY", "CANCELLED"): {"merchant", "admin"},
         ("ASSIGNED", "CANCELLED"): {"merchant", "admin"},
         ("ASSIGNED", "READY"): {"rider", "admin"},

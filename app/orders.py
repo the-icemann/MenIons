@@ -40,7 +40,9 @@ A = Actor
 
 # (from, to) -> who may trigger it. Anything not listed here is not allowed.
 TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {
-    (S.BOOKED, S.READY): frozenset({A.CUSTOMER}),
+    # The customer shares a location inside the service area; or one just outside it, and an owner
+    # or admin allows it (app/service_area.py).
+    (S.BOOKED, S.READY): frozenset({A.CUSTOMER, A.ADMIN}),
     (S.READY, S.ASSIGNED): frozenset({A.RIDER, A.ADMIN}),
     (S.ASSIGNED, S.PICKED_UP): frozenset({A.RIDER}),
     (S.PICKED_UP, S.DELIVERED): frozenset({A.RIDER}),
@@ -53,7 +55,8 @@ TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {
     (S.ASSIGNED, S.ASSIGNED): frozenset({A.ADMIN}),
     (S.PICKED_UP, S.ASSIGNED): frozenset({A.ADMIN}),
     (S.FAILED, S.ASSIGNED): frozenset({A.ADMIN}),
-    (S.BOOKED, S.CANCELLED): frozenset({A.MERCHANT, A.ADMIN}),
+    # SYSTEM: the customer's location is too far outside the service area.
+    (S.BOOKED, S.CANCELLED): frozenset({A.MERCHANT, A.ADMIN, A.SYSTEM}),
     (S.READY, S.CANCELLED): frozenset({A.MERCHANT, A.ADMIN}),
     (S.ASSIGNED, S.CANCELLED): frozenset({A.MERCHANT, A.ADMIN}),
     (S.PICKED_UP, S.CANCELLED): frozenset({A.ADMIN}),

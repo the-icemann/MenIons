@@ -45,6 +45,8 @@ KINDS: dict[str, tuple[str, str, str]] = {
     "payment_not_received": ("payment not received", "bad", "actions"),
     "rider_approved": ("approved a rider", "ok", "actions"),
     "rider_turned_down": ("turned down a rider", "bad", "actions"),
+    "area_allowed": ("allowed a delivery outside Kampala", "ok", "actions"),
+    "area_refused": ("refused a delivery outside Kampala", "bad", "actions"),
     "kapso_connected": ("connected Kapso inbox", "", "actions"),
     "kapso_removed": ("removed Kapso inbox", "", "actions"),
     "chat_read": ("read a chat", "", "actions"),

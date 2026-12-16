@@ -13,11 +13,11 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import eta
+from app import eta, service_area
 from app.bots.common import box, chat_link, local_phone, maps_link, receipt_link
 from app.clock import utcnow
 from app.config import get_settings
-from app.models import AdminAlert, Conversation, Merchant, Order, OrderStatus, Receipt, Rider
+from app.models import AdminAlert, AreaCheck, Conversation, Merchant, Order, OrderStatus, Receipt, Rider
 from app.orders import AT_OFFICE, SideEffect, handed_back_by
 from app.plans import priority_riders
 from app.privacy import privacy_link
@@ -251,6 +251,22 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
                 f"⚠️ Delivery failed: {order.code} ({merchant.shop_name} → {order.customer_name}). "
                 f"Rider: {rider.name if rider else '-'}.\nReschedule: /reschedule {order.code}  Cancel: /cancel {order.code}",
             )
+
+        elif kind == "notify_order_cancelled" and order.area_check in (AreaCheck.OUTSIDE, AreaCheck.REFUSED):
+            back = " Your drop has been given back." if not order.drop_used else ""
+            tell(
+                merchant.phone,
+                f"❌ Order {order.code} for {order.customer_name} was cancelled: their location is outside the area we "
+                f"deliver to ({service_area.AREA_NAME}).{back}",
+                template=(templates.ORDER_CANCELLED, [order.code, f"for {order.customer_name}"]),
+            )
+            if may_message_customer(session, order):
+                tell(
+                    order.customer_phone,
+                    f"Sorry, we can't deliver {order.code} from {merchant.shop_name}: your location is outside the "
+                    f"area we deliver to ({service_area.AREA_NAME}). {merchant.shop_name} has been told.",
+                    optional=True,
+                )
 
         elif kind == "notify_order_cancelled":
             for phone, whose in (

@@ -119,6 +119,9 @@ class Settings(BaseSettings):
     # on a company bike must check in within OFFICE_RADIUS_M of it. Empty: not compared.
     office_location: str = ""
     office_radius_m: int = 300
+    # Deliveries and shops must be in Kampala's five divisions (app/service_area.py). A location up
+    # to this far outside the boundary waits for an owner or admin to decide; further is refused.
+    service_area_edge_m: int = 2000
     # Spiro's number for reporting a stolen bike and having it located or locked. Shown in the
     # "bike possibly missing" alert.
     spiro_emergency_phone: str = ""

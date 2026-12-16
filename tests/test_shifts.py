@@ -239,10 +239,10 @@ def test_strict_mode_offers_jobs_only_after_check_in(session, monkeypatch):
     shift, ci = _start(session, rider, now)
     assert not shifts.can_get_offers(session, rider, now)
     order = book(session, make_merchant(session))
-    order.drop_lat, order.drop_lng = 0.3, 32.5
+    order.drop_lat, order.drop_lng = 0.3136, 32.5811
     customer = order.customer_phone
     out = _send(session, __import__("app.events", fromlist=["LocationShared"]).LocationShared(
-        lat=0.3, lng=32.5, **_base(customer, now)))  # fmt: skip
+        lat=0.3136, lng=32.5811, **_base(customer, now)))  # fmt: skip
     assert not [m for m in out if m.phone == rider.phone and "acc:" in str(m.buttons)]
     assert "Check in first" in body(tap(session, rider.phone, "r:open", now))
     shifts.record_check_in(session, ci, 0.31, 32.58, 10, now)
