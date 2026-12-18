@@ -23,12 +23,13 @@
 {% endblock %}
 {% block content %}
 <h1>Live map</h1>
-<p class="muted small">Riders on shift at their last GPS check-in, and active shops' pickup pins. Updates every 30 seconds.
+<p class="muted small">Riders on shift at their last GPS check-in, and shops' pickup points (live, and waiting for approval). Updates every 30 seconds.
   <span id="updated"></span></p>
 <div class="map-bar">
   <div class="legend"><span><i style="background:#2563eb"></i>Free rider</span><span><i style="background:#1f6f4a"></i>On a job</span>
-    <span><i style="background:#8a8d93"></i>Shop</span></div>
-  <button class="btn" type="button" id="map-fit">Fit riders</button>
+    <span><i style="background:#c2410c"></i>Shop</span><span><i style="background:#f5b88f"></i>Shop waiting for approval</span>
+    <span id="shop-count" class="muted"></span></div>
+  <button class="btn" type="button" id="map-fit">Fit all</button>
   <button class="btn" type="button" id="map-full">Full screen</button>
   <button class="btn" type="button" id="map-toggle" aria-controls="live" aria-expanded="true">Hide map</button>
 </div>
@@ -95,8 +96,17 @@
         layer.clearLayers();
         var bounds = [];
         data.shops.forEach(function (s) {
-          L.circleMarker([s.lat, s.lng], { radius: 5, color: "#8a8d93", fillOpacity: .5 }).addTo(layer).bindPopup(plain(s.name));
+          var label = document.createElement("span"), a = document.createElement("a");
+          a.href = "/admin/merchants/" + s.id; a.textContent = s.name; label.appendChild(a);
+          if (s.pending) label.appendChild(plain(" (waiting for approval)"));
+          L.circleMarker([s.lat, s.lng], { radius: 8, weight: 2, color: "#c2410c", fillColor: s.pending ? "#f5b88f" : "#c2410c",
+            fillOpacity: .9, dashArray: s.pending ? "3 3" : null }).addTo(layer)
+            .bindTooltip(plain(s.name), { direction: "top", offset: [0, -6] }).bindPopup(label);
+          bounds.push([s.lat, s.lng]);
         });
+        var live = data.shops.filter(function (s) { return !s.pending; }).length;
+        document.getElementById("shop-count").textContent =
+          live + " shop" + (live === 1 ? "" : "s") + (data.shops.length > live ? ", " + (data.shops.length - live) + " waiting" : "");
         var list = document.getElementById("list");
         list.replaceChildren();
         data.riders.forEach(function (r) {

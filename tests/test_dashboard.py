@@ -209,6 +209,8 @@ def test_pages_show_riders_money_and_the_map(web, session):
     session.add(CheckIn(rider_id=rider.id, shift_id=shift.id, purpose="shift_start", token="tok-" + phone(),
                         requested_at=now, expires_at=now, done_at=now, lat=0.3136, lng=32.5811, accuracy_m=12))
     merchant = make_merchant(session, plan=None, status=MerchantStatus.ACTIVE, pickup_lat=0.31, pickup_lng=32.58)
+    waiting = make_merchant(session, plan=None, status=MerchantStatus.PENDING, pickup_lat=0.32, pickup_lng=32.59)
+    make_merchant(session, plan=None, status=MerchantStatus.REJECTED, pickup_lat=0.33, pickup_lng=32.6)
     request = plans.create_plan_request(session, merchant, "weekly_gold", now)
     plans.approve_plan_request(session, request, "+256799999001", now)
     session.add(Deposit(deposit_id="d" * 36, plan_request_id=request.id, payer_phone=merchant.phone,
@@ -220,7 +222,8 @@ def test_pages_show_riders_money_and_the_map(web, session):
     assert "still on" in rider_page and "±12 m" in rider_page and "0.3136" in rider_page
     live = web.get("/admin/map.json").json()
     assert live["riders"][0]["name"] == "Musa K" and live["riders"][0]["lat"] == 0.3136
-    assert any(s["id"] == merchant.id for s in live["shops"])
+    assert any(s["id"] == merchant.id and not s["pending"] for s in live["shops"])
+    assert any(s["id"] == waiting.id and s["pending"] for s in live["shops"]) and len(live["shops"]) == 2
 
     overview = web.get("/admin").text
     assert "UGX 38,000" in overview
@@ -528,6 +531,26 @@ def test_owners_get_the_kapso_inbox(web, session):
     session.flush()
     signed_in(web, session)
     assert '<iframe class="inbox" src="https://inbox.kapso.ai/embed/secret"' in web.get("/admin/conversations").text
+
+
+def test_an_inbox_made_for_another_number_offers_to_reconnect(web, session, monkeypatch):
+    from app.dashboard import views
+    from app.models import AppSetting
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "whatsapp_provider", "kapso")
+    monkeypatch.setattr(settings, "kapso_api_key", "k")
+    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "597907523413541")  # the sandbox
+    monkeypatch.setattr(views, "create_kapso_embed", lambda: "https://inbox.kapso.ai/embed/sandbox")
+    session.add(AppSetting(key=views.KAPSO_EMBED_KEY, value="https://inbox.kapso.ai/embed/real"))
+    session.add(AppSetting(key=views.KAPSO_EMBED_NUMBER_KEY, value="1396721740199209"))  # the real number
+    session.flush()
+    signed_in(web, session)
+    page = web.get("/admin/conversations")
+    assert "Reconnect the inbox to the current number" in page.text
+    web.post("/admin/conversations/kapso", data={"csrf": csrf(page.text)})
+    page = web.get("/admin/conversations").text
+    assert 'src="https://inbox.kapso.ai/embed/sandbox"' in page and "Reconnect the inbox" not in page
 
 
 def test_whatsapp_commands_and_money_are_in_the_activity_trace(web, session):

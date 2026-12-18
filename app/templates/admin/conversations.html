@@ -5,6 +5,18 @@
 <h1>Conversations</h1>
 
 <h2>WhatsApp inbox (Kapso)</h2>
+{% if embed and embed_stale %}
+  <div class="panel" style="border-color:var(--bad)">
+    <p style="margin-top:0">⚠️ This inbox may show another WhatsApp number: the bot now answers on
+      <b>{{ display_number or "a different number" }}</b>{% if can_connect %}, so new chats may not appear in it{% endif %}.</p>
+    {% if can_connect %}
+    <form method="post" action="/admin/conversations/kapso" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn primary small" type="submit">Reconnect the inbox to the current number</button>
+    </form>
+    {% endif %}
+  </div>
+{% endif %}
 {% if embed %}
   <iframe class="inbox" src="{{ embed }}" title="Kapso WhatsApp inbox" allow="clipboard-write" referrerpolicy="strict-origin"></iframe>
   {% if owner %}

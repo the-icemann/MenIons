@@ -461,12 +461,14 @@ def live_riders(session: Session, now: datetime) -> list[dict]:
 
 
 def shop_pins(session: Session) -> list[dict]:
+    """Pickup pins of live shops and of shops waiting for approval."""
     rows = session.execute(
-        select(Merchant.id, Merchant.shop_name, Merchant.pickup_lat, Merchant.pickup_lng).where(
-            Merchant.status == MerchantStatus.ACTIVE, Merchant.pickup_lat.is_not(None)
+        select(Merchant.id, Merchant.shop_name, Merchant.status, Merchant.pickup_lat, Merchant.pickup_lng).where(
+            Merchant.status.in_((MerchantStatus.ACTIVE, MerchantStatus.PENDING)), Merchant.pickup_lat.is_not(None)
         )
     ).all()
-    return [{"id": i, "name": n, "lat": lat, "lng": lng} for i, n, lat, lng in rows]
+    return [{"id": i, "name": n, "pending": st == MerchantStatus.PENDING, "lat": lat, "lng": lng}
+            for i, n, st, lat, lng in rows]  # fmt: skip
 
 
 # --- Payments, receipts, applications, conversations ----------------------------------------
