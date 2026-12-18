@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import billing, orders, plans, privacy, riders, shifts
+from app import billing, moveback, orders, plans, privacy, riders, shifts
 from app.bots import effects
 from app.bots import merchant as merchant_bot
 from app.bots import rider as rider_bot
@@ -86,7 +86,8 @@ HELP = """*Admin commands*
 /suspend 0772123456  /activate 0772123456
 /mydata 0772123456: what we hold about a number
 /forget 0772123456: delete it (receipts and payments are kept)
-/alerts: latest alerts"""
+/alerts: latest alerts
+/moveback DAYS: once back on the real number after the sandbox, add DAYS to every plan and tell all clients (asks to confirm)"""
 
 TEST_HELP = "\n\n*Testing (not in production)*\n/as merchant | rider | customer | unknown | auto: which bot answers your normal messages"
 
@@ -901,6 +902,28 @@ def cmd_alerts(session, admin, args, event):
     return "\n".join(out)
 
 
+MOVEBACK_USAGE = "/moveback DAYS  (then /moveback DAYS confirm)"
+
+
+def cmd_moveback(session, admin, args, event):
+    """Back on the real number after the sandbox: extra plan days and a message to everyone."""
+    _need(args, 1, MOVEBACK_USAGE)
+    if not args[0].isdigit() or not 1 <= int(args[0]) <= moveback.MAX_DAYS:
+        raise CommandError(f"DAYS must be a whole number from 1 to {moveback.MAX_DAYS}. {MOVEBACK_USAGE}")
+    days = int(args[0])
+    if (done := moveback.already_done(session)) is not None:
+        raise CommandError(f"Already done ({done.value}). Running it again would add the days twice.")
+    if len(args) < 2 or args[1].lower() != "confirm":
+        p = moveback.preview(session, event.received_at, days)
+        return (
+            f"This adds {days} days to {p.extended} plans and messages {p.merchants} merchants and {p.riders} riders. "
+            "Run it only once Railway is back on the real number, or nobody gets the message. "
+            f"To go ahead: /moveback {days} confirm"
+        )
+    s = moveback.run(session, event.received_at, days, admin)
+    return f"Done: {s.extended} plans now end {days} days later; {s.merchants} merchants and {s.riders} riders told."
+
+
 def cmd_help(session, admin, args, event):
     return HELP + ("" if get_settings().env == "production" else TEST_HELP)
 
@@ -935,6 +958,7 @@ COMMANDS: dict[str, Callable] = {
     "suspend": cmd_suspend,
     "activate": cmd_activate,
     "alerts": cmd_alerts,
+    "moveback": cmd_moveback,
 }
 
 # Commands that only show something. Every other one goes in the dashboard's activity trace,
