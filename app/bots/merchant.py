@@ -31,6 +31,8 @@ from app.events import ContactShared, InboundEvent, LocationShared, MediaReceive
 from app.messaging import Outgoing, save_media
 from app.models import (
     EXPECTED_DAILY_DROPS,
+    Actor,
+    AreaCheck,
     Conversation,
     Deposit,
     Merchant,
@@ -416,8 +418,11 @@ def handle_plan_step(session: Session, event: InboundEvent, conversation: Conver
             out.buttons(
                 phone,
                 f"You've already renewed: your next *{plans.get_plan(queued.plan).name}* starts "
-                + ("when you use up your current drops." if plans.never_ends(merchant.plan_ends) else
-                   f"when the current plan ends on {when(merchant.plan_ends)}, or sooner if you use up your drops."),
+                + (
+                    "when you use up your current drops."
+                    if plans.never_ends(merchant.plan_ends)
+                    else f"when the current plan ends on {when(merchant.plan_ends)}, or sooner if you use up your drops."
+                ),
                 [("m:menu", "Menu")],
             )
             return True
@@ -805,7 +810,7 @@ def _booking_step(
             return
         clear(conversation)
         out.text(phone, f"✅ Booked *{order.code}* for {order.customer_name}. {merchant.drops_left} drops left.")
-        out.text(phone, effects.booking_link_message(order))
+        out.buttons(phone, effects.booking_link_message(order), [(f"pin:{order.id}", "Share their location")])
         effects.run(session, side_effects, actor_phone=phone)
 
 
@@ -821,11 +826,14 @@ def _list_orders(session: Session, conversation: Conversation, merchant: Merchan
     lines = [f"*{o.code}* · {o.customer_name} · {STATUS_LABELS[S(o.status)]}" for o in rows]
     waiting = [o for o in rows if o.status == S.BOOKED]
     text = "Your latest orders:\n" + "\n".join(lines)
+    buttons = [("m:book", "Book a delivery"), ("m:menu", "Menu")]
     if waiting:
         link = chat_link(waiting[0].code)
         if link:
             text += f"\n\nCustomer for {waiting[0].code} hasn't shared a location yet. Their link:\n{link}"
-    box(session).buttons(conversation.phone, short(text, 1000), [("m:book", "Book a delivery"), ("m:menu", "Menu")])
+        text += "\nOr share it for them: tap *Share their location*."
+        buttons.insert(0, (f"pin:{waiting[0].id}", "Share their location"))
+    box(session).buttons(conversation.phone, short(text, 1000), buttons)
 
 
 def _cancel_list(session: Session, conversation: Conversation, merchant: Merchant) -> None:
@@ -879,7 +887,9 @@ def _plan_status(session: Session, conversation: Conversation, merchant: Merchan
     else:
         plan = plans.get_plan(merchant.plan)
         if merchant.plan_ends and merchant.plan_ends > now:
-            text = f"*{plan.name}*: {merchant.drops_left} of {plan.drops} drops left, {plans.until(merchant.plan_ends)}."
+            text = (
+                f"*{plan.name}*: {merchant.drops_left} of {plan.drops} drops left, {plans.until(merchant.plan_ends)}."
+            )
         else:
             text = f"Your *{plan.name}* plan ended on {when(merchant.plan_ends)}."
         if merchant.bonus_drops_left and merchant.bonus_drops_until and now < merchant.bonus_drops_until:
@@ -936,6 +946,78 @@ HELP = (
 )
 
 
+def code_for_shop(order: Order, opening: str) -> str:
+    return (
+        f"{opening} for *{order.code}*. We're finding a rider.\n\n"
+        f"Delivery code: *{order.drop_code}*. If {order.customer_name} doesn't get it from us on WhatsApp, "
+        "pass it on: they give it to the rider only once they have the parcel."
+    )
+
+
+def _share_drop_pin(session, event, conversation, merchant, choice) -> None:
+    """The shop shares where the customer is (they asked them by phone), instead of the customer.
+    Same area rules as a customer's pin; the shop gets the delivery code to pass on."""
+    from app.bots import customer as customer_bot  # it imports nothing from here
+
+    phone, out = conversation.phone, box(session)
+    order_id = int(choice.split(":", 1)[1]) if choice.startswith("pin:") and choice[4:].isdigit() else None
+    order_id = order_id or ctx(conversation).get("drop_order_id")
+    order = session.get(Order, order_id) if order_id else None
+    if order is None or order.merchant_id != merchant.id:
+        clear(conversation)
+        show_menu(session, conversation, merchant, "We couldn't find that order.")
+        return
+    if order.status != S.BOOKED:
+        clear(conversation)
+        show_menu(
+            session,
+            conversation,
+            merchant,
+            f"{order.code} already has its location ({STATUS_LABELS[S(order.status)]}).",
+        )
+        return
+    if not isinstance(event, LocationShared):
+        go(conversation, "drop:pin", drop_order_id=order.id)
+        out.location_request(
+            phone,
+            f"📍 Where is {order.customer_name}? Ask them, then send that place: 📎 → *Location*, and search for it or "
+            f"move the pin. (Send *menu* to stop.)",
+        )
+        return
+
+    area = service_area.check(event.lat, event.lng)
+    if area.where == service_area.Where.OUTSIDE:
+        out.location_request(
+            phone,
+            f"Sorry, that place is {area.distance_text} outside the area we serve, {service_area.AREA_NAME}. "
+            f"Send another location for {order.code}, or send *menu* to stop.",
+        )
+        return
+    order.drop_lat, order.drop_lng = event.lat, event.lng
+    named = ", ".join(p for p in (event.name, event.address) if p)
+    if named:
+        order.drop_text = named[:200]
+    clear(conversation)
+    if area.where == service_area.Where.EDGE:
+        first = order.area_check != AreaCheck.REVIEW
+        order.area_check = AreaCheck.REVIEW
+        order.updated_at = event.received_at
+        if first:
+            customer_bot.flag_for_review(session, order, merchant, area, event.received_at)
+        out.text(phone, f"📍 That place is just outside the area we usually serve, so our office is checking {order.code}. "
+                        "We'll message you as soon as they decide.")  # fmt: skip
+        return
+    order.area_check = None
+    try:
+        side_effects = orders.transition(session, order, S.READY, Actor.MERCHANT, actor_id=merchant.phone,
+                                         at=event.received_at, data={"pin_by": "shop"})  # fmt: skip
+    except (InvalidTransition, TransitionConditionFailed):
+        show_menu(session, conversation, merchant, f"We couldn't update {order.code}.")
+        return
+    out.text(phone, code_for_shop(order, "📍 Location saved"))
+    effects.run(session, side_effects, actor_phone=phone)
+
+
 def handle_merchant(session: Session, event: InboundEvent, conversation: Conversation) -> None:
     merchant = _merchant(session, conversation.phone)
     choice = choice_of(event)
@@ -974,6 +1056,10 @@ def handle_merchant(session: Session, event: InboundEvent, conversation: Convers
         box(session).buttons(conversation.phone, HELP, [("m:book", "Book a delivery"), ("m:menu", "Menu")])
         return
     if handle_plan_step(session, event, conversation, merchant):
+        return
+
+    if choice.startswith("pin:") or (step_of(conversation, "drop:") and isinstance(event, LocationShared)):
+        _share_drop_pin(session, event, conversation, merchant, choice)
         return
 
     step = step_of(conversation, "book:")

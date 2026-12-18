@@ -90,6 +90,18 @@ def _refuse_outside(session, order, merchant, phone, area, at) -> None:
     effects.run(session, side_effects, actor_phone=phone)
 
 
+def flag_for_review(session, order, merchant, area, at) -> None:
+    """Tell the office a drop location is just outside the area: they allow or refuse it."""
+    session.add(AdminAlert(kind="area_review", order_id=order.id, at=at, data={
+        "order_code": order.code, "metres_outside": area.metres_outside, "shop": merchant.shop_name,
+    }))  # fmt: skip
+    effects.notify_admins(
+        session,
+        f"📍 {order.code} for {merchant.shop_name}: the customer's location is {area.distance_text} outside "
+        "Kampala's service area. Allow or refuse it on the dashboard (Approvals).",
+    )
+
+
 def _hold_for_review(session, order, merchant, phone, area, at) -> None:
     """Just outside the service area: an owner or admin decides on the dashboard."""
     first = order.area_check != AreaCheck.REVIEW
@@ -102,14 +114,7 @@ def _hold_for_review(session, order, merchant, phone, area, at) -> None:
         "Kampala, share that location instead.",
     )
     if first:
-        session.add(AdminAlert(kind="area_review", order_id=order.id, at=at, data={
-            "order_code": order.code, "metres_outside": area.metres_outside, "shop": merchant.shop_name,
-        }))  # fmt: skip
-        effects.notify_admins(
-            session,
-            f"📍 {order.code} for {merchant.shop_name}: the customer's location is {area.distance_text} outside "
-            "Kampala's service area. Allow or refuse it on the dashboard (Approvals).",
-        )
+        flag_for_review(session, order, merchant, area, at)
         box(session).text(
             merchant.phone,
             f"📍 {order.customer_name}'s location for {order.code} is just outside the area we serve. Our office is "

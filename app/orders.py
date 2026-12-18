@@ -42,7 +42,7 @@ A = Actor
 TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {
     # The customer shares a location inside the service area; or one just outside it, and an owner
     # or admin allows it (app/service_area.py).
-    (S.BOOKED, S.READY): frozenset({A.CUSTOMER, A.ADMIN}),
+    (S.BOOKED, S.READY): frozenset({A.CUSTOMER, A.MERCHANT, A.ADMIN}),  # the shop may share the customer's pin
     (S.READY, S.ASSIGNED): frozenset({A.RIDER, A.ADMIN}),
     (S.ASSIGNED, S.PICKED_UP): frozenset({A.RIDER}),
     (S.PICKED_UP, S.DELIVERED): frozenset({A.RIDER}),

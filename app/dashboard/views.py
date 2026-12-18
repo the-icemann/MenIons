@@ -25,6 +25,7 @@ from app import riders as rider_apps
 from app.bots import admin as admin_bot
 from app.bots import customer as customer_bot
 from app.bots import effects
+from app.bots import merchant as merchant_bot
 from app.bots.common import STATUS_LABELS, box, local_phone, ugx
 from app.clock import KAMPALA, utcnow
 from app.config import get_settings
@@ -446,6 +447,8 @@ def order_area_decide(
                                              data={"area": "allowed"})  # fmt: skip
             box(session).text(order.customer_phone, customer_bot.ready_text(
                 order, merchant, thanks="✅ Good news: we can deliver to your location."))  # fmt: skip
+            box(session).text(merchant.phone, merchant_bot.code_for_shop(order, "✅ Our office allowed the location"),
+                              optional=True)  # fmt: skip
         else:
             order.area_check = AreaCheck.REFUSED
             side_effects = orders.transition(session, order, OrderStatus.CANCELLED, Actor.ADMIN, actor_id=email,
