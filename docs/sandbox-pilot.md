@@ -22,7 +22,7 @@ Until Meta verifies Menions Hub, the bot answers on Kapso's shared test number,
    points at `https://api.menions.com/webhooks/whatsapp`.
 3. Activate the admin phone (0780 448611) as below, send `/help`, and check the bot answers.
 
-## Every new merchant, rider and delivery customer (about 2 minutes)
+## Every new merchant and rider (about 2 minutes)
 
 1. Kapso → Menions Hub → **WhatsApp → Sandbox → Add Test Number**. Enter their number and click Create.
 2. Give them the **6-character code**. They send it to **+56 9 2040 3095** within **15 minutes**
@@ -31,16 +31,15 @@ Until Meta verifies Menions Hub, the bot answers on Kapso's shared test number,
 4. They send `hi`:
    - a **merchant** registers the shop and chooses a plan;
    - a **rider** applies (or is added with `/rider add`);
-   - a **customer** taps the link the merchant sent them, to share their location.
 
 A code that has expired: create the session again. A phone activated again replaces its old
 session, which is harmless.
 
 ## What doesn't work on the sandbox
 
-- **Nothing reaches a phone that hasn't been activated.** Customers receiving parcels must be activated
-  before they can share their location and get their drop code. Book with the merchant, then activate
-  the customer straight away.
+- **Nothing reaches a phone that hasn't been activated.** Delivery customers usually aren't, so the shop
+  shares their location: after booking (or in *My orders*) tap *Share their location*, ask the customer where
+  they are, and send that place. The shop gets the delivery code to pass on to the customer.
 - **No templates.** Nobody gets a message after 24 hours of silence: no renewal reminders, morning
   shift messages, or bonus-day reminders. Riders should message the bot each day before their shift.
   Missed messages are listed in `/alerts`.
