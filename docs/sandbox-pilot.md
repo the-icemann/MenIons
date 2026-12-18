@@ -1,0 +1,58 @@
+# Sandbox pilot: running Menions on the Kapso test number
+
+Until Meta verifies Menions Hub, the bot answers on Kapso's shared test number,
+**+56 9 2040 3095**, not on +256 772 130581. Only phones activated by hand can use it.
+
+## Once, before the first client (admin)
+
+1. Kapso: open the **Menions Hub** project (the one with *Sandbox WhatsApp*). Create an API key
+   under the project's API keys, and top up the project's **credits**. Sandbox messages are paid from
+   credits, not from the plan's message allowance.
+2. Railway: write down the current values of these variables, then change them:
+
+   | Variable | Sandbox value |
+   | --- | --- |
+   | `KAPSO_API_KEY` | the Menions Hub key from step 1 |
+   | `WHATSAPP_PHONE_NUMBER_ID` | `597907523413541` |
+   | `WHATSAPP_DISPLAY_NUMBER` | `56920403095` |
+   | `WHATSAPP_TEMPLATES` | empty (the sandbox can't send templates) |
+   | `WHATSAPP_UPDATE_TEMPLATE` | empty |
+
+   Leave `KAPSO_WEBHOOK_SECRET` as it is: the sandbox webhook already uses the same secret and
+   points at `https://api.menions.com/webhooks/whatsapp`.
+3. Activate the admin phone (0780 448611) as below, send `/help`, and check the bot answers.
+
+## Every new merchant, rider and delivery customer (about 2 minutes)
+
+1. Kapso → Menions Hub → **WhatsApp → Sandbox → Add Test Number**. Enter their number and click Create.
+2. Give them the **6-character code**. They send it to **+56 9 2040 3095** within **15 minutes**
+   (or tap *Open WhatsApp* on the link Kapso shows). They get a confirmation.
+3. They save the number as **Menions**.
+4. They send `hi`:
+   - a **merchant** registers the shop and chooses a plan;
+   - a **rider** applies (or is added with `/rider add`);
+   - a **customer** taps the link the merchant sent them, to share their location.
+
+A code that has expired: create the session again. A phone activated again replaces its old
+session, which is harmless.
+
+## What doesn't work on the sandbox
+
+- **Nothing reaches a phone that hasn't been activated.** Customers receiving parcels must be activated
+  before they can share their location and get their drop code. Book with the merchant, then activate
+  the customer straight away.
+- **No templates.** Nobody gets a message after 24 hours of silence: no renewal reminders, morning
+  shift messages, or bonus-day reminders. Riders should message the bot each day before their shift.
+  Missed messages are listed in `/alerts`.
+- Chats show a Chilean number with no Menions name.
+
+## When Meta verifies Menions Hub
+
+1. Railway: put back the values written down in step 2, with
+   `WHATSAPP_TEMPLATES=menions_delivery_location,menions_parcel_picked_up,menions_order_cancelled,menions_receipt,menions_plan_balance,menions_plan_ended,menions_shop_approved,menions_shift_today`
+   and `WHATSAPP_UPDATE_TEMPLATE=menions_update`.
+2. Kapso: deactivate the sandbox webhook (Menions Hub → Sandbox WhatsApp → webhooks).
+3. From the admin phone, on the real number: `/moveback DAYS` (DAYS = days spent on the sandbox).
+   It shows how many plans and people it covers. Then `/moveback DAYS confirm`: every plan that ran
+   during the sandbox ends DAYS later, and every merchant and rider is told to use the real number.
+   It runs only once.
