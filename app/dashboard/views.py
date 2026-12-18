@@ -61,6 +61,7 @@ HEADERS = {
 }
 KAPSO_PLATFORM = "https://api.kapso.ai/platform/v1"
 KAPSO_EMBED_KEY = "kapso_inbox_embed_url"
+KAPSO_EMBED_NUMBER_KEY = "kapso_inbox_embed_number"  # the WhatsApp number id it was made for
 
 
 def _when(at: datetime | None, fmt: str = "%d %b %Y %H:%M") -> str:
@@ -746,6 +747,17 @@ def _kapso_embed(session: Session) -> str | None:
     return row.value if row else None
 
 
+def _embed_number(session: Session) -> str | None:
+    row = session.get(AppSetting, KAPSO_EMBED_NUMBER_KEY)
+    return row.value if row else None
+
+
+def _set(session: Session, key: str, value: str) -> None:
+    row = session.get(AppSetting, key) or AppSetting(key=key, value=value)
+    row.value, row.updated_at = value, utcnow()
+    session.add(row)
+
+
 @router.get("/conversations", response_class=HTMLResponse)
 def conversations(request: Request, session: Session = Depends(get_session)):
     signed = _page(session, request)
@@ -757,8 +769,10 @@ def conversations(request: Request, session: Session = Depends(get_session)):
         "label": data.step_label, "csrf": signed.session.csrf_token,
         # Kapso's inbox can send messages, and its address is the key to it: owners only.
         "embed": embed if owner else None, "inbox_connected": embed is not None,
+        "embed_stale": embed is not None and _embed_number(session) != s.whatsapp_phone_number_id,
         "can_read": kapso_readable(),
         "can_connect": s.whatsapp_provider == "kapso" and bool(s.kapso_api_key and s.whatsapp_phone_number_id),
+        "display_number": f"+{s.whatsapp_display_number}" if s.whatsapp_display_number else None,
     })  # fmt: skip
 
 
@@ -896,9 +910,9 @@ def connect_kapso(
         except (httpx.HTTPError, ValueError) as exc:
             log.exception("Kapso inbox embed")
             return _back("/admin/conversations", f"Kapso refused: {exc}"[:200])
-    row = session.get(AppSetting, KAPSO_EMBED_KEY) or AppSetting(key=KAPSO_EMBED_KEY, value=url)
-    row.value, row.updated_at = url, utcnow()
-    session.add(row)
+    _set(session, KAPSO_EMBED_KEY, url)
+    # A pasted address may be for any number; one we create is for the bot's current number.
+    _set(session, KAPSO_EMBED_NUMBER_KEY, "" if embed_url.strip() else get_settings().whatsapp_phone_number_id)
     activity.record(session, request, "kapso_connected", signed.admin.email, utcnow())
     session.commit()
     return _back("/admin/conversations", "Kapso inbox connected.")
@@ -911,6 +925,8 @@ def disconnect_kapso(request: Request, csrf: str = Form(""), session: Session = 
     if row is not None:
         session.delete(row)
         activity.record(session, request, "kapso_removed", signed.admin.email, utcnow())
+    if (number := session.get(AppSetting, KAPSO_EMBED_NUMBER_KEY)) is not None:
+        session.delete(number)
     session.commit()
     return _back("/admin/conversations", "Kapso inbox removed from the dashboard.")
 
