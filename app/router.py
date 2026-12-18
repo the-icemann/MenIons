@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.events import InboundEvent, StatusUpdate, TextMessage, UnknownEvent
+from app.events import InboundEvent, StatusUpdate, TextMessage, UnknownEvent, as_location
 from app.models import AdminAlert, Conversation, Merchant, MerchantStatus, Order, OrderStatus, Rider, Role
 
 log = logging.getLogger(__name__)
@@ -141,6 +141,7 @@ def dispatch(session: Session, event: InboundEvent) -> None:
             log.warning("unrecognised webhook item stored, not handled (id=%s)", event.provider_message_id)
         return
 
+    event = as_location(event)  # a forwarded pin arrives as a maps link in a text
     phone = event.phone  # type: ignore[attr-defined]  # every other event carries a phone
     previous = session.execute(select(Conversation.role).where(Conversation.phone == phone)).scalar()
     role = resolve_role(session, phone)

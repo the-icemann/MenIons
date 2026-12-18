@@ -1,6 +1,7 @@
 """Normalized inbound events. Everything past the adapter works with these, never with a
 provider's raw payload."""
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -77,3 +78,37 @@ class StatusUpdate(InboundEvent):
 class UnknownEvent(InboundEvent):
     raw: Any
     reason: str = ""  # set when the item was understood but deliberately not acted on
+
+
+# A forwarded location arrives as text: "‎Location: https://maps.google.com/?q=0.3127,32.5815".
+# Also accepted: other Google Maps links with coordinates, and bare "0.3127, 32.5815".
+_NUM = r"(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)"
+_LOCATION_TEXT = re.compile(
+    r"^\W*(?:location\s*:\s*)?"
+    r"(?:https?://(?:www\.)?(?:maps\.google\.[a-z.]+/\S*?[?&](?:q|ll|query)=|google\.[a-z.]+/maps\S*?[@/=])"
+    + _NUM
+    + r"\S*|"
+    + _NUM
+    + r")\s*$",
+    re.IGNORECASE,
+)
+
+
+def as_location(event: InboundEvent) -> InboundEvent:
+    """A text that is only a location (a forwarded pin or a maps link) becomes a LocationShared.
+    Anything else is returned unchanged."""
+    if not isinstance(event, TextMessage):
+        return event
+    found = _LOCATION_TEXT.match(event.text.strip().lstrip("\u200e\u200f"))
+    if not found:
+        return event
+    lat, lng = (float(v) for v in (found.group(1, 2) if found.group(1) else found.group(3, 4)))
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return event
+    return LocationShared(
+        provider_message_id=event.provider_message_id,
+        received_at=event.received_at,
+        phone=event.phone,
+        lat=lat,
+        lng=lng,
+    )
