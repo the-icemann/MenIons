@@ -48,6 +48,7 @@ KINDS: dict[str, tuple[str, str, str]] = {
     "area_allowed": ("allowed a delivery outside Kampala", "ok", "actions"),
     "area_refused": ("refused a delivery outside Kampala", "bad", "actions"),
     "parcel_step": ("moved a failed parcel on", "", "actions"),
+    "alerts_handled": ("marked alerts handled", "", "actions"),
     "failure_drop_returned": ("gave a failed delivery's drop back", "ok", "actions"),
     "failure_drop_kept": ("kept a failed delivery's drop used", "warn", "actions"),
     "signup_code": ("saved a sign-up's Kapso code", "", "actions"),

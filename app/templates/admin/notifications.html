@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Notifications{% endblock %}
+{% block content %}
+<h1>What needs tackling{% if summary.total %} <span class="pill bad">{{ summary.total }}</span>{% endif %}</h1>
+<p class="muted">Queues empty themselves when the work is done. Alerts stay here until someone marks them handled.
+  This page and the badge check again every 30 seconds.</p>
+
+<div class="panel notify-setup">
+  <span data-notify-state class="small muted">Desktop notifications: checking…</span>
+  <button class="btn small" type="button" data-notify-enable hidden>Turn on desktop notifications</button>
+</div>
+
+<h2>Queues</h2>
+{% set waiting = summary.queues | selectattr("count") | list %}
+{% if waiting %}
+<ul class="alerts">
+  {% for q in waiting %}
+  <li class="alert {{ q.tone }}">
+    <span class="dot" aria-hidden="true"></span>
+    <div class="body">
+      <div class="top"><a class="title" href="{{ q.href }}">{{ q.count }} {{ q.label if q.count == 1 else q.many }}</a></div>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="panel"><p class="muted" style="margin:0">Every queue is empty.</p></div>
+{% endif %}
+
+<h2>Alerts to handle{% if summary.open_alerts %} <span class="pill">{{ summary.open_alerts }}</span>{% endif %}</h2>
+{% if alerts %}
+{% if alerts | length > 1 %}
+<form method="post" action="/admin/notifications/done" style="margin:0 0 12px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="ids" value="{{ open_ids }}">
+  <button class="btn small" type="submit">Mark all {{ summary.open_alerts }} handled</button>
+</form>
+{% endif %}
+<ul class="alerts">
+  {% for a in alerts %}{% include "_alert_card.html" %}{% endfor %}
+</ul>
+{% else %}
+<div class="panel"><p class="muted" style="margin:0">No open alerts. 🎉</p></div>
+{% endif %}
+
+<h2>Recently handled</h2>
+{% if handled %}
+<table>
+  <thead><tr><th>What</th><th>About</th><th>Raised</th><th>Handled by</th></tr></thead>
+  <tbody>
+  {% for c, a in handled %}
+  <tr>
+    <td>{{ c.title }}</td><td>{{ c.subject or "-" }}</td>
+    <td><time datetime="{{ c.at.isoformat() }}">{{ c.at | when }}</time></td>
+    <td>{{ a.resolved_by }}, <time datetime="{{ a.resolved_at.isoformat() }}">{{ a.resolved_at | when }}</time></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="panel"><p class="muted" style="margin:0">Nothing handled yet.</p></div>
+{% endif %}
+{% endblock %}

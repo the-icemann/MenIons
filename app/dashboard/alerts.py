@@ -23,6 +23,7 @@ class Card:
     at: datetime
     count: int = 1
     details: list[str] = field(default_factory=list)
+    ids: list[int] = field(default_factory=list)  # the alerts folded into this card, to mark them handled
 
 
 NOT_SENT = "Outside the 24-hour window: they haven't written to us in the last day, and no template is set up."
@@ -76,7 +77,7 @@ def _card(a: AdminAlert) -> Card:
     order = f"order {d['order_code']}" if d.get("order_code") else ""
 
     def card(tone: str, title: str, summary: str, subject: str = "", details: list[str] | None = None) -> Card:
-        return Card(kind, tone, title, summary, subject, a.at, details=details or [])
+        return Card(kind, tone, title, summary, subject, a.at, details=details or [], ids=[a.id])
 
     if kind == "message_not_sent":
         return card("warn", "WhatsApp message not sent",
@@ -160,6 +161,11 @@ def _card(a: AdminAlert) -> Card:
                 [d["text"]] if d.get("text") else [])  # fmt: skip
 
 
+def one(a: AdminAlert) -> Card:
+    """One alert as a card, not folded with others."""
+    return _card(a)
+
+
 def cards(alerts: list[AdminAlert]) -> list[Card]:
     """Newest first; the same kind about the same subject is folded into the newest card."""
     out: list[Card] = []
@@ -171,6 +177,7 @@ def cards(alerts: list[AdminAlert]) -> list[Card]:
             first = seen[key]
             first.count += 1
             first.details.extend(c.details)
+            first.ids.extend(c.ids)
             continue
         seen[key] = c
         out.append(c)

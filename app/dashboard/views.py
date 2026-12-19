@@ -31,7 +31,7 @@ from app.bots import merchant as merchant_bot
 from app.bots.common import STATUS_LABELS, box, local_phone, ugx
 from app.clock import KAMPALA, utcnow
 from app.config import get_settings
-from app.dashboard import activity, alerts, auth, data, totp
+from app.dashboard import activity, alerts, auth, data, notifications, totp
 from app.db import get_session
 from app.messaging import MEDIA_REF, deliver, discard_outbox, refetch_media, take_outbox
 from app.models import (
@@ -94,6 +94,7 @@ def install(app: FastAPI) -> None:
 
 def _render(request: Request, name: str, context: dict, status_code: int = 200) -> HTMLResponse:
     context.setdefault("company", get_settings().company_name)
+    context.setdefault("todo_total", getattr(request.state, "todo_total", None))
     context.setdefault("msg", request.query_params.get("msg", "")[:200])
     signed = context.get("signed")
     context.setdefault("owner", signed is not None and auth.is_owner(signed.admin.email))
@@ -103,6 +104,7 @@ def _render(request: Request, name: str, context: dict, status_code: int = 200) 
 def _page(session: Session, request: Request) -> auth.Signed:
     signed = auth.require(session, request, utcnow())
     session.commit()  # keeps last_seen_at
+    request.state.todo_total = notifications.summary(session).total  # the badge on every page
     return signed
 
 
@@ -331,10 +333,55 @@ def overview(request: Request, session: Session = Depends(get_session)):
     o = data.overview(session, now)
     return _render(request, "overview.html", {
         "signed": signed, "nav": "overview", "o": o, "alerts": alerts.cards(o.alerts),
+        "csrf": signed.session.csrf_token, "back": "overview",
         "arrivals": alerts.cards(o.arrivals),
         "periods": data.money_periods(session, now), "daily": daily,
         "daily_max": max([v for _, v in daily] + [1]),
     })  # fmt: skip
+
+
+# --- Notifications: what needs tackling --------------------------------------------------------
+
+
+@router.get("/notifications", response_class=HTMLResponse)
+def notifications_page(request: Request, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    summary = notifications.summary(session)
+    open_rows = notifications.open_alerts(session)
+    return _render(request, "notifications.html", {
+        "signed": signed, "nav": "notifications", "summary": summary, "alerts": alerts.cards(open_rows),
+        "open_ids": ",".join(str(a.id) for a in open_rows),
+        "handled": [(alerts.one(a), a) for a in notifications.handled(session)],
+        "csrf": signed.session.csrf_token,
+    })  # fmt: skip
+
+
+@router.get("/notifications/count")
+def notifications_count(request: Request, session: Session = Depends(get_session)):
+    """For the badge, every 30 seconds. Doesn't count as using the dashboard: an idle session
+    still ends after IDLE_HOURS."""
+    signed = auth.current(session, request, utcnow(), touch=False)
+    session.commit()
+    if signed is None or signed.session.mfa_at is None:
+        return JSONResponse({"signed_in": False}, status_code=401, headers=HEADERS)
+    return JSONResponse(notifications.as_json(notifications.summary(session)), headers=HEADERS)
+
+
+@router.post("/notifications/done")
+def notifications_done(
+    request: Request, ids: str = Form(""), back: str = Form(""), csrf: str = Form(""),
+    session: Session = Depends(get_session),
+):  # fmt: skip
+    """Mark alerts handled. Owners and admins alike: it changes nothing but the list."""
+    signed = _approver_guard(session, request, csrf)
+    wanted = [int(x) for x in ids.split(",") if x.strip().isdigit()][:1000]
+    now = utcnow()
+    done = notifications.resolve(session, wanted, signed.admin.email, now)
+    if done:
+        activity.record(session, request, "alerts_handled", signed.admin.email, now, count=done)
+    session.commit()
+    msg = f"Marked {done} alert{'s' if done != 1 else ''} handled." if done else "Already handled."
+    return _back("/admin" if back == "overview" else "/admin/notifications", msg)
 
 
 @router.get("/approvals", response_class=HTMLResponse)

@@ -138,8 +138,9 @@ def start_session(session: Session, email: str, now: datetime) -> str:
     return token
 
 
-def current(session: Session, request: Request, now: datetime) -> Signed | None:
-    """The browser's session if it is still valid (two-step or not), else None."""
+def current(session: Session, request: Request, now: datetime, touch: bool = True) -> Signed | None:
+    """The browser's session if it is still valid (two-step or not), else None. touch=False for
+    background checks (the notification badge), which must not keep an idle session alive."""
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         return None
@@ -151,13 +152,14 @@ def current(session: Session, request: Request, now: datetime) -> Signed | None:
         session.delete(row)
         session.flush()
         return None
-    row.last_seen_at = now
+    if touch:
+        row.last_seen_at = now
     return Signed(row, admin)
 
 
-def require(session: Session, request: Request, now: datetime) -> Signed:
+def require(session: Session, request: Request, now: datetime, touch: bool = True) -> Signed:
     """The guard for every dashboard page: signed in with Google and the code."""
-    signed = current(session, request, now)
+    signed = current(session, request, now, touch)
     if signed is None:
         raise NeedsLogin("/admin/login")
     if signed.session.mfa_at is None:

@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Approvals</h1>
 
-<h2>Payments to confirm ({{ payments | length }})</h2>
+<h2 id="payments">Payments to confirm ({{ payments | length }})</h2>
 <p class="small muted" style="margin-top:-6px">Mobile Money sent by hand. Check the reference arrived in the Menions account before confirming.</p>
 <div class="panel scroll">
   {% if payments %}
@@ -26,7 +26,7 @@
   {% else %}<p class="muted" style="margin:0">No payments waiting.</p>{% endif %}
 </div>
 
-<h2>Deliveries just outside the area ({{ area_reviews | length }})</h2>
+<h2 id="area">Deliveries just outside the area ({{ area_reviews | length }})</h2>
 <p class="small muted" style="margin-top:-6px">The customer's location is outside Kampala's five divisions and the Entebbe Road corridor to Kajjansi, but within the grey zone. Owners and admins decide.</p>
 <div class="panel scroll">
   {% if area_reviews %}
@@ -52,7 +52,7 @@
   {% else %}<p class="muted" style="margin:0">None waiting.</p>{% endif %}
 </div>
 
-<h2>Shops that paid (or took the free trial) and wait for review ({{ shops | length }})</h2>
+<h2 id="shops">Shops that paid (or took the free trial) and wait for review ({{ shops | length }})</h2>
 <div class="panel scroll">
   {% if shops %}
   <table>
@@ -74,7 +74,7 @@
   {% else %}<p class="muted" style="margin:0">No shops waiting.</p>{% endif %}
 </div>
 
-<h2>Failed deliveries to deal with ({{ failed | length }})</h2>
+<h2 id="failed">Failed deliveries to deal with ({{ failed | length }})</h2>
 <div class="panel scroll">
   {% if failed %}
   <table>
@@ -95,7 +95,7 @@
   {% else %}<p class="muted" style="margin:0">None.</p>{% endif %}
 </div>
 
-<h2>Rider applications ({{ applications | length }})</h2>
+<h2 id="riders">Rider applications ({{ applications | length }})</h2>
 <div class="panel scroll">
   {% if applications %}
   <table>
