@@ -824,9 +824,11 @@ class AppSetting(Base):
 
 
 class AdminAlert(Base):
-    """Things a human must look at. Data only in milestone 1: nothing is sent yet."""
+    """Things a human must look at: the dashboard's notifications. Open until someone marks it
+    handled (resolved_at, resolved_by: their email)."""
 
     __tablename__ = "admin_alerts"
+    __table_args__ = (Index("ix_admin_alerts_open", "id", postgresql_where=text("resolved_at IS NULL")),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(48), index=True)
@@ -834,6 +836,8 @@ class AdminAlert(Base):
     rider_id: Mapped[int | None] = mapped_column(ForeignKey("riders.id"))
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    resolved_by: Mapped[str | None] = mapped_column(String(254))
 
 
 class AdminEvent(Base):

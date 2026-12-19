@@ -587,3 +587,24 @@ Where the brief was ambiguous or silent, this is what was chosen.
 
 **Libraries beyond the stack:** `psycopg` (the PostgreSQL driver SQLAlchemy needs) and `ruff`
 (lint, development only).
+
+## Dashboard notifications: what needs tackling
+
+"Needs tackling" in the dashboard menu (the bell on a phone) shows one number: everything waiting
+for us. It is in the tab title too, like "(3) Overview".
+
+- **Queues**: payments to confirm, deliveries just outside the area, shops waiting for review,
+  failed deliveries to deal with, rider applications and sign-ups. Each one empties itself when
+  the work is done.
+- **Alerts**: messages that couldn't be sent, stuck jobs, EFRIS problems, payment mismatches, a
+  missing photo volume and so on. Each stays open until an admin or owner presses **Handled**,
+  which records who handled it and when (see *Recently handled*, and the Activity page). Routine
+  news, such as a rider arriving or a parcel coming back, never counts.
+
+The badge checks again every 30 seconds. These checks don't count as using the dashboard, so an
+idle session still ends after 2 hours. On the notifications page, **Turn on desktop
+notifications** lets the browser pop up a notice when something new arrives. This only works
+while a dashboard tab is open, even in the background. Nothing is sent once every tab is closed:
+WhatsApp messages to ADMIN_PHONES still cover that.
+
+When migration 0017 ran, alerts older than 7 days were marked handled ("before notifications").

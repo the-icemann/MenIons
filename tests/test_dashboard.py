@@ -271,11 +271,17 @@ def test_the_route_list_is_complete():
     assert len(paths) >= 18 and "/admin/merchants/1/approve" in paths and "/admin/map.json" in paths
 
 
+BACKGROUND_CHECKS = ("/admin/notifications/count",)
+
+
 def test_no_dashboard_route_opens_without_signing_in(web, session):
     merchant, _ = _held_shop(session)
     for method, path in _admin_routes():
         path = path.replace("/merchants/1", f"/merchants/{merchant.id}")
         response = web.request(method, path, data={"csrf": "x", "reason": "r"}, follow_redirects=False)
+        if path in BACKGROUND_CHECKS:  # JSON for the page's script: refused with 401, no redirect
+            assert response.status_code == 401 and response.json() == {"signed_in": False}, (method, path)
+            continue
         assert response.status_code == 303 and response.headers["location"] == "/admin/login", (method, path)
     assert merchant.status == MerchantStatus.PENDING
 
@@ -286,6 +292,9 @@ def test_google_without_the_code_opens_nothing(web, session):
     for method, path in _admin_routes():
         path = path.replace("/merchants/1", f"/merchants/{merchant.id}")
         response = web.request(method, path, data={"csrf": "x", "reason": "r"}, follow_redirects=False)
+        if path in BACKGROUND_CHECKS:  # JSON for the page's script: refused with 401, no redirect
+            assert response.status_code == 401 and response.json() == {"signed_in": False}, (method, path)
+            continue
         assert response.status_code == 303 and response.headers["location"] == "/admin/2fa", (method, path)
     assert merchant.status == MerchantStatus.PENDING
 

@@ -59,6 +59,14 @@
   nav.side .me .role { color: var(--side-ink); font-weight: 600; margin-top: 2px; }
   nav.side .foot .btn { background: transparent; color: var(--side-ink); border-color: var(--side-on); width: 100%; }
   nav.side .close, .scrim { display: none; }
+  .badge { margin-left: auto; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--bad); color: #fff;
+    font-size: 12px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+  .badge[hidden] { display: none; }
+  .topbar .bell { display: none; position: relative; color: inherit; width: 40px; height: 40px; place-items: center; }
+  .topbar .bell svg { width: 22px; height: 22px; }
+  .topbar .bell .badge { position: absolute; top: 2px; right: -2px; margin: 0; font-size: 11px; }
+  form.handled { margin: 8px 0 0; }
+  .notify-setup { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   main { padding: 40px 48px 64px; max-width: 1280px; width: 100%; margin: 0 auto; min-width: 0; }
 
   h1 { font-size: 26px; font-weight: 750; letter-spacing: -.015em; margin: 0 0 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -165,6 +173,7 @@
     .menu-btn { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 11px;
                 border: 1px solid var(--side-on); background: transparent; color: #fff; cursor: pointer; }
     .menu-btn svg { width: 22px; height: 22px; }
+    .topbar .bell { display: grid; flex: none; }
     nav.side { position: fixed; inset: 0 auto 0 0; z-index: 40; width: min(300px, 86vw); height: 100%;
                padding: 18px 14px max(18px, env(safe-area-inset-bottom)); transform: translateX(-102%);
                transition: transform .25s ease, visibility 0s linear .25s; box-shadow: 8px 0 30px rgba(0,0,0,.3); visibility: hidden; }
@@ -216,6 +225,7 @@
   <header class="topbar">
     <div class="brand"><span class="logo" aria-hidden="true">{{ company[:1] }}</span>{{ company }}</div>
     <span class="page">{{ self.title() }}</span>
+    <a class="bell" href="/admin/notifications" aria-label="Needs tackling"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 003.4 0"/></svg><span class="badge" data-todo{% if not todo_total %} hidden{% endif %}>{{ todo_total or 0 }}</span></a>
     <button class="menu-btn" type="button" aria-controls="side-nav" aria-expanded="false" aria-label="Open menu" data-menu-open>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
     </button>
@@ -229,6 +239,7 @@
       </button>
     </div>
     <a href="/admin" class="{{ 'on' if nav == 'overview' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/></svg><span>Overview</span></a>
+    <a href="/admin/notifications" class="{{ 'on' if nav == 'notifications' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 003.4 0"/></svg><span>Needs tackling</span><span class="badge" data-todo{% if not todo_total %} hidden{% endif %}>{{ todo_total or 0 }}</span></a>
     <div class="group">Operations</div>
     <a href="/admin/approvals" class="{{ 'on' if nav == 'approvals' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg><span>Approvals</span></a>
     <a href="/admin/signups" class="{{ 'on' if nav == 'signups' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0114 0M19 8v6M16 11h6"/></svg><span>Sign-ups</span></a>
@@ -265,6 +276,55 @@
     nav.querySelectorAll("a").forEach(function (a) { a.addEventListener("click", function () { set(false); }); });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && body.classList.contains("menu-open")) set(false); });
     window.matchMedia("(min-width: 901px)").addEventListener("change", function (m) { if (m.matches) set(false); });
+  })();
+</script>
+<script>
+  // The "needs tackling" badge: checks every 30 seconds while the tab is open, puts the count in the
+  // tab title, and shows a desktop notification when something new arrives (once allowed).
+  (function () {
+    var badges = document.querySelectorAll("[data-todo]"), title = document.title.replace(/^\(\d+\) /, "");
+    var state = document.querySelector("[data-notify-state]"), enable = document.querySelector("[data-notify-enable]");
+    var onPage = location.pathname === "/admin/notifications", stopped = false;
+    function show(total) {
+      badges.forEach(function (b) { b.textContent = total; b.hidden = !total; });
+      document.title = (total ? "(" + total + ") " : "") + title;
+    }
+    function allowed() { return "Notification" in window && Notification.permission === "granted"; }
+    function describe() {
+      if (!state) return;
+      if (!("Notification" in window)) { state.textContent = "Desktop notifications: this browser can't show them."; return; }
+      var p = Notification.permission;
+      state.textContent = p === "granted" ? "Desktop notifications are on in this browser (while a dashboard tab is open)."
+        : p === "denied" ? "Desktop notifications are blocked for this site: allow them in the browser's site settings."
+        : "Desktop notifications are off in this browser.";
+      if (enable) enable.hidden = p !== "default";
+    }
+    function check() {
+      if (stopped) return;  // also in a background tab: that is when a desktop notification helps
+      fetch("/admin/notifications/count", { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { if (r.status === 401) { stopped = true; return null; } return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          var before = JSON.parse(localStorage.getItem("menions-todo") || "null");
+          localStorage.setItem("menions-todo", JSON.stringify({ total: d.total, alert: d.newest_alert_id }));
+          var grew = before && (d.newest_alert_id > before.alert || d.total > before.total);
+          if (grew && onPage) { location.reload(); return; }
+          show(d.total);
+          if (grew && allowed()) {
+            var lines = d.queues.map(function (q) { return q.count + " " + q.label; });
+            if (d.alerts) lines.push(d.alerts + " alert" + (d.alerts > 1 ? "s" : "") + " to handle");
+            var n = new Notification(d.total + " thing" + (d.total > 1 ? "s" : "") + " need tackling", {
+              body: lines.join("\n"), tag: "menions-todo", renotify: true });
+            n.onclick = function () { window.focus(); location.href = "/admin/notifications"; };
+          }
+        })
+        .catch(function () {});
+    }
+    if (enable) enable.addEventListener("click", function () { Notification.requestPermission().then(describe); });
+    describe();
+    setInterval(check, 30000);
+    document.addEventListener("visibilitychange", check);
+    check();
   })();
 </script>
 {% block scripts %}{% endblock %}

@@ -10,7 +10,7 @@
 {% if sandbox %}<p><a class="btn primary small" href="{{ kapso_url }}" target="kapso" rel="opener" data-kapso>Open Kapso sandbox</a>
   <span class="small muted">opens beside this page; tap <i>Add session</i> there</span></p>{% endif %}
 
-<h2>Waiting ({{ waiting | length }})</h2>
+<h2 id="waiting">Waiting ({{ waiting | length }})</h2>
 <div class="panel scroll">
   {% if waiting %}
   <table>
