@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Sign-ups{% endblock %}
+{% block content %}
+<h1>Sign-ups</h1>
+<p class="muted small">People who asked on menions.com to start as a shop or a rider.
+  {% if sandbox %}While the bot runs on Kapso's sandbox, activate each one: <b>1.</b> add their number in Kapso
+  (WhatsApp → Sandbox → Add Test Number) <b>2.</b> type the 6-character code here <b>3.</b> tap <i>Send them the code</i>
+  and send the message from your WhatsApp. The code lasts 15 minutes. When they write to the bot, the sign-up is marked activated by itself.{% endif %}</p>
+{% if sandbox %}<p><a class="btn small" href="https://app.kapso.ai" target="_blank" rel="noopener">Open Kapso</a></p>{% endif %}
+
+<h2>Waiting ({{ waiting | length }})</h2>
+<div class="panel scroll">
+  {% if waiting %}
+  <table>
+    <thead><tr><th>Who</th><th>Wants to</th><th>Area</th><th>Signed up</th><th>Activate</th></tr></thead>
+    <tbody>
+    {% for s in waiting %}
+      <tr>
+        <td>{{ s.name }}<div class="small muted">{{ s.phone | phone }}</div></td>
+        <td>{% if s.kind == "shop" %}<b>Shop</b>: {{ s.shop_name }}{% if s.sells %}<div class="small muted">{{ s.sells }}</div>{% endif %}{% else %}<b>Ride</b>{% endif %}</td>
+        <td class="small">{{ s.area or "—" }}</td>
+        <td class="small">{{ s.created_at | when }}</td>
+        <td>
+          {% if s.status == "CODE_SENT" and s.code %}
+            <a class="btn primary small" href="{{ link(s) }}" target="_blank" rel="noopener">Send them the code</a>
+            <div class="small muted">Code {{ s.code }} · {{ s.handled_at | when }} by {{ s.handled_by }}</div>
+          {% endif %}
+          <form method="post" action="/admin/signups/{{ s.id }}/code" style="display:flex;gap:6px;margin:6px 0 0">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="text" name="code" placeholder="Kapso code" maxlength="12" style="width:8em" required>
+            <button class="btn small" type="submit">{{ "New code" if s.code else "Save code" }}</button>
+          </form>
+          <form method="post" action="/admin/signups/{{ s.id }}/activated" style="display:inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small" type="submit">Mark activated</button>
+          </form>
+          <form method="post" action="/admin/signups/{{ s.id }}/dismiss" style="display:inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small" type="submit">Dismiss</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">Nobody is waiting.</p>{% endif %}
+</div>
+
+<h2>Done (latest {{ done | length }})</h2>
+<div class="panel scroll">
+  {% if done %}
+  <table>
+    <thead><tr><th>Who</th><th>Wanted to</th><th>Result</th></tr></thead>
+    <tbody>
+    {% for s in done %}
+      <tr>
+        <td>{{ s.name }}<div class="small muted">{{ s.phone | phone }}</div></td>
+        <td>{{ "Shop: " ~ s.shop_name if s.kind == "shop" else "Ride" }}</td>
+        <td class="small">{% if s.status == "ACTIVATED" %}<span class="pill ok">activated</span> {{ s.activated_at | when }}{% else %}<span class="pill">dismissed</span> {{ s.handled_at | when }} by {{ s.handled_by }}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">None yet.</p>{% endif %}
+</div>
+{% endblock %}

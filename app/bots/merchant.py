@@ -46,6 +46,7 @@ from app.orders import InvalidTransition, TransitionConditionFailed
 from app.payments.base import GatewayError
 from app.phones import InvalidPhone, normalize_phone
 from app.privacy import discard_context_files, privacy_link
+from app.signups import channel_note
 
 S = OrderStatus
 CANCELLABLE = (S.BOOKED, S.READY, S.ASSIGNED)
@@ -110,7 +111,7 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
             "Hi 👋 Menions delivers parcels for shops in Kampala by boda, booked right here on WhatsApp.\n\n"
             "Would you like to register your shop?\n\n"
             f"By registering you agree to how we handle your details: {privacy_link()}\n\n"
-            "Looking for work as a rider? Tap *Ride with us*.",
+            "Looking for work as a rider? Tap *Ride with us*." + channel_note(),
             [("onb:start", "Agree & register"), ("app:apply", "Ride with us"), ("onb:no", "Not now")],
         )
         return

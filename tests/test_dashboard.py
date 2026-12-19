@@ -262,7 +262,7 @@ def _admin_routes():
                 yield method, route.path.replace("{merchant_id}", "1").replace("{rider_id}", "1").replace(
                     "{app_id}", "1").replace("{index}", "0").replace("{kind}", "permit").replace("{action}", "approve").replace(
                     "{request_id}", "1").replace("{order_id}", "1").replace("{media_id}", "1").replace("{photo_id}", "1").replace(
-                    "{phone}", "%2B256700000001")
+                    "{phone}", "%2B256700000001").replace("{signup_id}", "1")
 
 
 def test_the_route_list_is_complete():

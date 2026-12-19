@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app import checkin, privacy, receipts, riders, webhooks
+from app import checkin, privacy, receipts, riders, signups, webhooks
 from app.config import get_settings
 from app.dashboard import views as dashboard
 from app.db import get_session
@@ -32,6 +32,7 @@ def create_app() -> FastAPI:
     app.include_router(privacy.router)
     app.include_router(checkin.router)
     app.include_router(riders.router)
+    app.include_router(signups.router)
     dashboard.install(app)
 
     @app.get("/healthz")

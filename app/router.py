@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app import signups
 from app.config import get_settings
 from app.events import InboundEvent, StatusUpdate, TextMessage, UnknownEvent, as_location
 from app.models import AdminAlert, Conversation, Merchant, MerchantStatus, Order, OrderStatus, Rider, Role
@@ -146,6 +147,7 @@ def dispatch(session: Session, event: InboundEvent) -> None:
     previous = session.execute(select(Conversation.role).where(Conversation.phone == phone)).scalar()
     role = resolve_role(session, phone)
     conversation = touch_conversation(session, phone, role, event.received_at)
+    signups.note_activity(session, phone, event.received_at)  # a website sign-up who now writes to us
 
     text = event.text.strip() if isinstance(event, TextMessage) else ""
     if text.startswith("/") and phone in get_settings().admin_phone_list:

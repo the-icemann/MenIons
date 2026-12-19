@@ -17,17 +17,27 @@ Until Meta verifies Menions Hub, the bot answers on Kapso's shared test number,
    | `WHATSAPP_DISPLAY_NUMBER` | `56920403095` |
    | `WHATSAPP_TEMPLATES` | empty (the sandbox can't send templates) |
    | `WHATSAPP_UPDATE_TEMPLATE` | empty |
+   | `WHATSAPP_SANDBOX` | `true` |
+   | `SIGNUP_SECRET` | a long random string, the same as the website's (Vercel) |
 
    Leave `KAPSO_WEBHOOK_SECRET` as it is: the sandbox webhook already uses the same secret and
    points at `https://api.menions.com/webhooks/whatsapp`.
 3. Activate the admin phone (0780 448611) as below, send `/help`, and check the bot answers.
+
+## Website sign-ups (the usual way in)
+
+People fill in *Get started* on menions.com. Each sign-up appears on the dashboard under **Sign-ups**
+and the admin phones get a WhatsApp alert. For each one: add their number in Kapso (WhatsApp → Sandbox →
+Add Test Number), type the code on the dashboard, tap **Send them the code** and send the ready-made
+message from your WhatsApp. It asks them to save the number as *Menions services* and has a one-tap
+link that sends the code. When they write to the bot, the sign-up is marked activated.
 
 ## Every new merchant and rider (about 2 minutes)
 
 1. Kapso → Menions Hub → **WhatsApp → Sandbox → Add Test Number**. Enter their number and click Create.
 2. Give them the **6-character code**. They send it to **+56 9 2040 3095** within **15 minutes**
    (or tap *Open WhatsApp* on the link Kapso shows). They get a confirmation.
-3. They save the number as **Menions**.
+3. They save the number as **Menions services**.
 4. They send `hi`:
    - a **merchant** registers the shop and chooses a plan;
    - a **rider** applies (or is added with `/rider add`);
@@ -49,7 +59,7 @@ session, which is harmless.
 
 1. Railway: put back the values written down in step 2, with
    `WHATSAPP_TEMPLATES=menions_delivery_location,menions_parcel_picked_up,menions_order_cancelled,menions_receipt,menions_plan_balance,menions_plan_ended,menions_shop_approved,menions_shift_today`
-   and `WHATSAPP_UPDATE_TEMPLATE=menions_update`.
+   and `WHATSAPP_UPDATE_TEMPLATE=menions_update`, and `WHATSAPP_SANDBOX=false`.
 2. Kapso: deactivate the sandbox webhook (Menions Hub → Sandbox WhatsApp → webhooks).
 3. From the admin phone, on the real number: `/moveback DAYS` (DAYS = days spent on the sandbox).
    It shows how many plans and people it covers. Then `/moveback DAYS confirm`: every plan that ran
