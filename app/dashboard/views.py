@@ -663,6 +663,7 @@ def signups_page(request: Request, session: Session = Depends(get_session)):
     return _render(request, "signups.html", {
         "signed": signed, "nav": "signups", "waiting": waiting[::-1], "done": done, "csrf": signed.session.csrf_token,
         "link": signups.send_link, "sandbox": get_settings().whatsapp_sandbox,
+        "kapso_url": get_settings().kapso_sandbox_url or "https://app.kapso.ai",
     })  # fmt: skip
 
 

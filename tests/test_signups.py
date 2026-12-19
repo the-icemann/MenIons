@@ -65,6 +65,7 @@ def test_an_admin_saves_the_code_and_gets_a_ready_message(web, session, monkeypa
     signed_in(web, session)
     page = web.get("/admin/signups")
     assert "Musa Kato" in page.text and "Waiting (1)" in page.text
+    assert 'data-copy="+256701222333"' in page.text and get_settings().kapso_sandbox_url in page.text
     signup = session.execute(select(Signup)).scalar_one()
     page = web.post(f"/admin/signups/{signup.id}/code", data={"csrf": csrf(page.text), "code": "ab12cd"})
     assert signup.status == SignupStatus.CODE_SENT and signup.code == "AB12CD"
