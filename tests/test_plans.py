@@ -25,9 +25,10 @@ def test_catalogue_matches_the_brief():
         "monthly_silver": (104_000, 82, "month"),
         "monthly_gold": (114_000, 92, "month"),
         "bundle": (350_000, 300, "none"),
+        "trial": (0, 5, "trial"),
     }
     # Each step down the list is cheaper per drop, apart from the bundle, which pays for never expiring.
-    per_drop = [p.price_ugx / p.drops for p in plans.CATALOGUE.values() if p.expires]
+    per_drop = [p.price_ugx / p.drops for p in plans.CATALOGUE.values() if p.expires and p.key in plans.PAID_PLANS]
     assert per_drop == sorted(per_drop, reverse=True)
 
 
@@ -207,7 +208,7 @@ def test_the_plan_menu_fits_whatsapps_list_limits(session):
     merchant_bot.show_plans(session, conversation, merchant)
     (sent,) = take_outbox(session)
     rows = [row for section in sent.sections for row in section["rows"]]
-    assert len(rows) == len(plans.CATALOGUE) <= 10
+    assert len(rows) == len(plans.PAID_PLANS) <= 10  # the free trial is a button of its own, not a row
     assert all(len(r["title"]) <= 24 and len(r["description"]) <= 72 for r in rows)
     assert all(len(section["title"]) <= 24 for section in sent.sections)
     assert "Monthly Gold ⭐" in [r["title"] for r in rows]
