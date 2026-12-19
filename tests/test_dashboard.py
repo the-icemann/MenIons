@@ -818,7 +818,8 @@ def test_a_photo_that_cannot_be_shown_says_why(web, session, tmp_path, monkeypat
     assert b"Photo file missing" in second.content and b"Railway volume" in second.content
 
 
-def test_a_saved_file_that_is_not_an_image_is_downloaded_again(web, session, tmp_path, monkeypatch, fake_provider):  # noqa: F811, E501
+@pytest.mark.parametrize("broken", ["empty", "missing"])
+def test_a_saved_file_that_is_not_an_image_is_downloaded_again(web, session, tmp_path, monkeypatch, fake_provider, broken):  # noqa: F811, E501
     """Kapso's redirect body was once saved as the photo. The original image message is found in the
     stored webhooks (the rider's phone, around the time the photo was saved) and downloaded again."""
     from app.models import WebhookEvent
@@ -828,7 +829,9 @@ def test_a_saved_file_that_is_not_an_image_is_downloaded_again(web, session, tmp
     rider = make_rider(session)
     order = book(session, make_merchant(session))
     bad = tmp_path / "bad.jpg"
-    bad.write_bytes(b"")  # what the redirect left
+    if broken == "empty":
+        bad.write_bytes(b"")  # what the redirect left
+    # "missing": the file was saved, then a deploy without a volume wiped it
     photo = Media(order_id=order.id, kind="pickup", rider_id=rider.id, url=str(bad), at=T0)
     session.add(photo)
     raw = {"message": {"id": "wamid.IMG1", "from": rider.phone.lstrip("+"), "type": "image", "image": {"id": "mid9"},
