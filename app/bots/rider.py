@@ -208,7 +208,7 @@ def _hand_back(session: Session, event: InboundEvent, conversation: Conversation
 
 
 def _save_photo(session: Session, event: MediaReceived, order: Order, rider: Rider, kind: str) -> None:
-    url = save_media(event.media_id, f"{order.code}-{kind}-{event.provider_message_id or ''}"[:120])
+    url = save_media(event.media_id, f"{order.code}-{kind}-{event.provider_message_id or ''}"[:120], event.media_url)
     session.add(Media(order_id=order.id, kind=kind, rider_id=rider.id, url=url, at=event.received_at))
     session.flush()
 
@@ -598,7 +598,7 @@ def _bike_photos(session: Session, event: InboundEvent, conversation: Conversati
         out.buttons(phone, "Send *photos* of the bike (📎 → Camera), then tap *Done*.", [("r:photos_done", "Done")])
         return
     name = f"bike-return-r{rider.id}-{event.provider_message_id or ''}"
-    photos.append(save_media(event.media_id, name[:120]))
+    photos.append(save_media(event.media_id, name[:120], event.media_url))
     go(conversation, "r:bike_photos", photos=photos)
     out.buttons(phone, f"📷 {len(photos)} photo(s) saved. Send more, or tap *Done*.", [("r:photos_done", "Done")])
 
@@ -666,7 +666,7 @@ def _bike_problem(session: Session, event: InboundEvent, conversation: Conversat
         return
     if isinstance(event, MediaReceived) and event.kind == "image":
         name = f"bike{shift.bike_id}-problem-r{rider.id}-{event.provider_message_id or ''}"
-        photos.append(save_media(event.media_id, name[:120]))
+        photos.append(save_media(event.media_id, name[:120], event.media_url))
         go(conversation, "r:bike_problem", photos=photos)
         out.text(phone, "📷 Photo saved. Now type what's wrong.")
         return

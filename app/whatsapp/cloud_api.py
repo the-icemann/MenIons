@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -15,6 +16,20 @@ from app.whatsapp.base import MessageRejected, Section, to_wa_id, validate_butto
 log = logging.getLogger(__name__)
 
 RETRY_DELAYS = (0.5, 2.0)  # seconds before the 2nd and 3rd attempt
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower() if url.startswith("https://") else ""
+
+
+def _is_kapso(url: str) -> bool:
+    host = _host(url)
+    return host == "kapso.ai" or host.endswith(".kapso.ai")
+
+
+def _is_meta(url: str) -> bool:
+    host = _host(url)
+    return any(host == d or host.endswith("." + d) for d in ("facebook.com", "fbsbx.com", "fbcdn.net", "whatsapp.net"))
 
 
 class WhatsAppError(Exception):
@@ -137,11 +152,24 @@ class CloudApiProvider:
         template = {"name": template_name, "language": {"code": language}, "components": components}
         return self._send(phone, {"type": "template", "template": template})
 
-    def download_media(self, media_id: str) -> bytes:
-        """Cloud API media is fetched in two steps: look up the URL, then download it.
+    def download_media(self, media_id: str, url: str | None = None) -> bytes:
+        """A photo someone sent us.
 
-        TODO(kapso-docs): confirm that Kapso's proxy serves GET /{media_id} and the returned
-        URL with the same X-API-Key header.
+        Kapso puts a download link in its webhook (message.kapso.media_url, on api.kapso.ai): tried
+        first, with our key, which is only ever sent to Kapso's own host. Otherwise, or if that
+        fails, the Cloud API's two steps: look up a short-lived URL (Kapso needs phone_number_id
+        on this lookup), then download it.
         """
-        meta = self._request("GET", f"{self.base_url}/{media_id}").json()
-        return self._request("GET", meta["url"]).content
+        if url and _is_kapso(url):
+            try:
+                return self._request("GET", url).content
+            except WhatsAppError:
+                log.warning("kapso media link failed; looking the media up instead")
+        meta = self._request("GET", f"{self.base_url}/{media_id}", params={"phone_number_id": self.phone_number_id})
+        link = meta.json()["url"]
+        if _is_kapso(link) or _is_meta(link):
+            return self._request("GET", link).content
+        # Anywhere else (a pre-signed storage link): fetched without our key, which never leaves Kapso/Meta.
+        response = self.client.get(link)
+        response.raise_for_status()
+        return response.content

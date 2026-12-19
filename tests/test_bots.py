@@ -497,6 +497,17 @@ def test_photo_names_cannot_leave_the_media_folder(monkeypatch, tmp_path, fake_p
     assert saved.startswith(str(tmp_path)) and "/" not in saved.removeprefix(str(tmp_path) + "/")
 
 
+def test_a_pickup_photo_is_saved_through_kapsos_link(session, monkeypatch, tmp_path, fake_provider):
+    monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
+    merchant, rider = make_merchant(session), make_rider(session)
+    order = advance(session, book(session, merchant), rider, S.ASSIGNED)
+    tap(session, rider.phone, f"pu:{order.id}")
+    fake_provider.media["kp1"] = b"jpeg"
+    talk(session, MediaReceived(kind="image", media_id="kp1", media_url="https://api.kapso.ai/media/kp1", **_base(rider.phone)))
+    row = session.execute(select(Media).where(Media.order_id == order.id)).scalar_one()
+    assert row.url.startswith(str(tmp_path)) and fake_provider.media_urls == ["https://api.kapso.ai/media/kp1"]
+
+
 def test_a_merchant_cannot_approve_their_own_payment(session):
     """Admin commands work only from ADMIN_PHONES. A shop typing /approve (or any admin command)
     is answered by the merchant bot and nothing changes."""

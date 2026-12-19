@@ -54,6 +54,8 @@ def test_image():
     assert one(payload) == MediaReceived(
         provider_message_id="wamid.KTEXT001", received_at=AT, phone=SENDER, kind="image", media_id="media_123", caption="parcel"
     )
+    msg["kapso"].update(has_media=True, media_url="https://api.kapso.ai/media/abc")
+    assert one(payload).media_url == "https://api.kapso.ai/media/abc"
 
 
 def test_outbound_statuses():

@@ -18,12 +18,13 @@ outbound and location fixtures follow Kapso's documented examples until real one
 Nothing here raises: anything unrecognised becomes an UnknownEvent so it is still stored.
 """
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 from app.clock import utcnow
 from app.cloud_api_adapter import STATUSES, _message
-from app.events import InboundEvent, StatusUpdate, UnknownEvent
+from app.events import InboundEvent, MediaReceived, StatusUpdate, UnknownEvent
 
 
 def is_kapso_payload(raw: Any) -> bool:
@@ -49,7 +50,12 @@ def _outbound(msg: dict[str, Any], at: datetime) -> InboundEvent:
 def _inbound(msg: dict[str, Any], conversation: dict[str, Any], at: datetime) -> InboundEvent:
     if not msg.get("from") and conversation.get("phone_number"):
         msg = {**msg, "from": conversation["phone_number"]}
-    return _message(msg, at)
+    event = _message(msg, at)
+    kapso = msg.get("kapso") or {}
+    link = kapso.get("media_url") or (kapso.get("media_data") or {}).get("url")
+    if isinstance(event, MediaReceived) and isinstance(link, str) and link:
+        event = replace(event, media_url=link)
+    return event
 
 
 def parse(raw: Any, received_at: datetime | None = None) -> list[InboundEvent]:

@@ -169,17 +169,27 @@ def deliver(session: Session, items: list[Outgoing], now: datetime | None = None
     session.commit()
 
 
+MEDIA_REF = "whatsapp-media:"
+
+
+def media_on_volume(media_dir: str | None = None) -> bool:
+    """Is the photo folder on its own mounted disk (a Railway volume), not the container's own
+    disk, which every deploy replaces? Some folder above it, short of /, must be a mount point."""
+    path = Path(os.path.realpath(media_dir or get_settings().media_dir))
+    return any(os.path.ismount(p) for p in [path, *path.parents] if str(p) != p.anchor)
+
+
 def refetch_media(url: str, name: str) -> str:
     """Try again for a photo whose download failed earlier. Returns where it is now."""
-    prefix = "whatsapp-media:"
-    return save_media(url.removeprefix(prefix), name) if url.startswith(prefix) else url
+    return save_media(url.removeprefix(MEDIA_REF), name) if url.startswith(MEDIA_REF) else url
 
 
-def save_media(media_id: str, name: str) -> str:
+def save_media(media_id: str, name: str, url: str | None = None) -> str:
     """Download a WhatsApp photo and keep it. Returns where it is: a file path, or, if the
-    download fails, a reference to the media id so it can be fetched later (ids last 30 days)."""
+    download fails, a reference to the media id (MEDIA_REF + id) that media.refetch_pending tries
+    again (Meta keeps media 30 days). `url`: Kapso's download link from the webhook, if any."""
     try:
-        data = get_provider().download_media(media_id)
+        data = get_provider().download_media(media_id, url)
         folder = Path(get_settings().media_dir)
         folder.mkdir(parents=True, exist_ok=True)
         # Part of the name comes from the webhook: letters, digits, _ and - only, so it can't
@@ -192,5 +202,5 @@ def save_media(media_id: str, name: str) -> str:
         Path(path).write_bytes(data)
         return path
     except Exception:  # noqa: BLE001
-        log.warning("media %s not downloaded; keeping the reference", media_id)
-        return f"whatsapp-media:{media_id}"
+        log.warning("media %s not downloaded; keeping the reference", media_id, exc_info=True)
+        return f"{MEDIA_REF}{media_id}"

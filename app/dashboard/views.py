@@ -3,6 +3,7 @@ receipts and WhatsApp conversations."""
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 import secrets
@@ -31,7 +32,7 @@ from app.clock import KAMPALA, utcnow
 from app.config import get_settings
 from app.dashboard import activity, alerts, auth, data, totp
 from app.db import get_session
-from app.messaging import deliver, discard_outbox, refetch_media, take_outbox
+from app.messaging import MEDIA_REF, deliver, discard_outbox, refetch_media, take_outbox
 from app.models import (
     Actor,
     AdminSession,
@@ -142,14 +143,32 @@ def _commit_and_send(session: Session, now: datetime) -> None:
     deliver(session, take_outbox(session), now)
 
 
-def _photo(raw: str | None) -> FileResponse:
-    if not raw or raw.startswith(("http:", "https:", "whatsapp-media:")):
+def _placeholder(line1: str, line2: str) -> Response:
+    """A grey tile that says why there's no photo, where the photo would be."""
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240">'
+        '<rect width="320" height="240" rx="12" fill="#eceee9"/>'
+        '<text x="160" y="112" text-anchor="middle" font-family="sans-serif" font-size="15" fill="#555">'
+        f"{html.escape(line1)}</text>"
+        '<text x="160" y="138" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#777">'
+        f"{html.escape(line2)}</text></svg>"
+    )
+    return Response(svg, media_type="image/svg+xml", headers=HEADERS)
+
+
+def _photo(raw: str | None) -> Response:
+    if raw and raw.startswith(MEDIA_REF):
+        return _placeholder("Photo not downloaded from WhatsApp", "We'll try again each time this page opens")
+    if not raw or raw.startswith(("http:", "https:")):
         raise HTTPException(status_code=404, detail="Not found")
     # Only files inside the media folder, whatever the stored path says (.., symlinks).
     folder = os.path.realpath(get_settings().media_dir)
     path = os.path.realpath(raw)
-    if not path.startswith(folder + os.sep) or not os.path.isfile(path):
+    if not path.startswith(folder + os.sep):
         raise HTTPException(status_code=404, detail="Not found")
+    if not os.path.isfile(path):
+        # Saved once, gone now: the disk it was on was replaced (a deploy without a volume).
+        return _placeholder("Photo file missing", "Lost from the server's disk: check the Railway volume")
     return FileResponse(path, media_type="image/jpeg", headers=HEADERS)
 
 
@@ -796,7 +815,14 @@ def application_page(request: Request, app_id: int, session: Session = Depends(g
 def application_photo(request: Request, app_id: int, kind: str, session: Session = Depends(get_session)):
     _page(session, request)
     app = _application(session, app_id)
-    return _photo((app.photos or {}).get(kind) if kind in rider_apps.PHOTO_KINDS else None)
+    raw = (app.photos or {}).get(kind) if kind in rider_apps.PHOTO_KINDS else None
+    if raw:
+        found = refetch_media(raw, f"apply-{app.id}-{kind}")
+        if found != raw:
+            app.photos = {**app.photos, kind: found}
+            session.commit()
+            raw = found
+    return _photo(raw)
 
 
 @router.post("/applications/{app_id}/{action}")

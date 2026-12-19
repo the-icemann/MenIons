@@ -63,6 +63,7 @@ class MediaReceived(InboundEvent):
     kind: str  # image | video | audio | document | sticker
     media_id: str
     caption: str | None = None
+    media_url: str | None = None  # Kapso's download link (message.kapso.media_url), when it gives one
 
 
 @dataclass(frozen=True, kw_only=True)

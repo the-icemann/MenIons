@@ -803,6 +803,34 @@ def test_a_photo_that_failed_to_download_is_fetched_when_opened(web, session, tm
     assert photo.url.startswith(str(tmp_path)) and shop.sample_photos[0].startswith(str(tmp_path))
 
 
+def test_a_photo_that_cannot_be_shown_says_why(web, session, tmp_path, monkeypatch, fake_provider):  # noqa: F811
+    signed_in(web, session)
+    monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
+    shop = make_merchant(session)
+    order = book(session, shop)
+    gone = Media(order_id=order.id, kind="pickup", url="whatsapp-media:expired", at=T0)  # WhatsApp no longer has it
+    lost = Media(order_id=order.id, kind="pickup", url=str(tmp_path / "lost.jpg"), at=T0)  # wiped by a deploy
+    session.add_all([gone, lost])
+    session.flush()
+    first = web.get(f"/admin/orders/{order.id}/photos/{gone.id}")
+    assert first.headers["content-type"].startswith("image/svg") and b"not downloaded" in first.content
+    second = web.get(f"/admin/orders/{order.id}/photos/{lost.id}")
+    assert b"Photo file missing" in second.content and b"Railway volume" in second.content
+
+
+def test_photos_off_a_volume_are_flagged_in_production(session, monkeypatch, tmp_path):
+    from app import worker
+    from app.messaging import media_on_volume
+
+    assert media_on_volume("/proc/anything")  # a mount point above it
+    monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
+    monkeypatch.setattr(get_settings(), "env", "production")
+    monkeypatch.setattr(worker, "media_on_volume", lambda: False)
+    worker.warn_if_photos_not_kept(session, T0)
+    alert = session.query(AdminAlert).filter_by(kind="media_not_persistent").one()
+    assert alert.data["media_dir"] == str(tmp_path)
+
+
 def test_the_rider_page_shows_bike_photos(web, session, tmp_path, monkeypatch):
     signed_in(web, session)
     rider, bike = make_rider(session), Bike(code="EV-01")

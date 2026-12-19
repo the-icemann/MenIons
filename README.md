@@ -462,7 +462,7 @@ Each is marked in the code and isolated to one place.
 | `app/whatsapp/signatures.py` | Which signature header and algorithm Kapso uses on **Meta-format forwarded** webhooks. For Kapso's own format, `X-Webhook-Signature` (hex HMAC-SHA256 of the raw body) is **confirmed** on the sandbox. If Meta-format forwarding relays Meta's `X-Hub-Signature-256` instead, set `WHATSAPP_WEBHOOK_SIGNATURE=meta` |
 | `app/config.py` | The API version in the base URL (`v24.0`). Kapso's SDK docs also show `https://app.kapso.ai/api/meta/` as a base; set `WHATSAPP_API_BASE` if the default is wrong |
 | `app/cloud_api_adapter.py` | That Meta-format forwarding delivers Meta's payload unwrapped. The fixtures in `tests/fixtures/` follow Meta's documented examples; replace them with payloads captured from the Kapso sandbox |
-| `app/whatsapp/cloud_api.py` | That media download through the proxy works like Meta's: `GET /{media_id}` returns a URL, fetched with the same auth header |
+| `app/whatsapp/cloud_api.py` | Media download: tries Kapso's `message.kapso.media_url` first, then `GET /{media_id}?phone_number_id=…` (Kapso's documented lookup; the old call left `phone_number_id` out, so every photo failed). Not yet seen working with a real photo: send one and open it on the dashboard |
 
 Also open:
 
