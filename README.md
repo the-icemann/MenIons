@@ -343,6 +343,8 @@ git-ignored.
 | `ADMIN_PHONES` | Comma-separated phones that can use `/` commands and get alerts on WhatsApp |
 | `WHATSAPP_DISPLAY_NUMBER` | The business number as digits (`2567...`), for click-to-chat links |
 | `MOMO_PAY_NUMBER`, `MOMO_PAY_NAME` | Where merchants pay for plans |
+| `WHATSAPP_SANDBOX` | `true` while on Kapso's sandbox: the welcome asks people to save the number as *Menions services* |
+| `SIGNUP_SECRET` | Shared with the website's sign-up function (header `X-Signup-Secret`); empty refuses sign-ups |
 | `WHATSAPP_UPDATE_TEMPLATE`, `WHATSAPP_TEMPLATE_LANGUAGE` | Approved template with one body parameter, for messages outside the 24-hour window |
 | `WHATSAPP_TEMPLATES` | The specific templates Meta has approved, comma-separated (wording in `app/whatsapp/templates.py`). Others use `WHATSAPP_UPDATE_TEMPLATE` |
 | `MEDIA_DIR` | Where pickup and delivery photos are saved (default `var/media`) |

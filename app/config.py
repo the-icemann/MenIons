@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     admin_phones: str = ""
     # The business WhatsApp number in international digits (2567...), for click-to-chat links.
     whatsapp_display_number: str = ""
+    # True while the bot answers on Kapso's sandbox number: new people are asked to save it as
+    # "Menions services", and website sign-ups are activated by hand (app/signups.py).
+    whatsapp_sandbox: bool = False
+    # Shared with the website's sign-up function (Vercel): it sends this in X-Signup-Secret.
+    # Empty: sign-ups are refused.
+    signup_secret: str = ""
     # Where merchants send plan payments.
     momo_pay_number: str = ""
     momo_pay_name: str = ""

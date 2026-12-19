@@ -743,6 +743,42 @@ class AdminSession(Base):
     failed_codes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
+class SignupStatus(StrEnum):
+    NEW = "NEW"  # from the website, waiting for an admin to activate them on the sandbox
+    CODE_SENT = "CODE_SENT"  # added in Kapso; the activation code was sent to them
+    ACTIVATED = "ACTIVATED"  # they have written to the bot
+    DISMISSED = "DISMISSED"
+
+
+SIGNUP_KINDS = ("shop", "rider")
+
+
+class Signup(Base):
+    """Someone who asked on menions.com to start as a shop or a rider. While the bot runs on Kapso's
+    sandbox an admin activates their number by hand; once they write to the bot it's done."""
+
+    __tablename__ = "signups"
+    __table_args__ = (
+        CheckConstraint(_one_of("kind", SIGNUP_KINDS), name="kind"),
+        CheckConstraint(_one_of("status", SignupStatus), name="status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    name: Mapped[str] = mapped_column(Text)
+    phone: Mapped[str] = mapped_column(String(16), index=True)
+    shop_name: Mapped[str | None] = mapped_column(Text)
+    sells: Mapped[str | None] = mapped_column(Text)
+    area: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), default=SignupStatus.NEW, server_default="NEW", index=True)
+    code: Mapped[str | None] = mapped_column(String(12))
+    agreed_at: Mapped[datetime] = mapped_column(TZDateTime)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime)
+    handled_by: Mapped[str | None] = mapped_column(Text)
+    handled_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    activated_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+
+
 class AppSetting(Base):
     """Small values set from the dashboard, such as the Kapso inbox address."""
 

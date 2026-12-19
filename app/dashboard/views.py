@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import billing, orders, plans, service_area
+from app import billing, orders, plans, service_area, signups
 from app import merchants as shops
 from app import riders as rider_apps
 from app.bots import admin as admin_bot
@@ -47,6 +47,8 @@ from app.models import (
     PlanRequest,
     Rider,
     RiderApplication,
+    Signup,
+    SignupStatus,
 )
 
 log = logging.getLogger(__name__)
@@ -647,6 +649,57 @@ def live_map_data(request: Request, session: Session = Depends(get_session)):
     return JSONResponse(
         {"riders": data.live_riders(session, utcnow()), "shops": data.shop_pins(session)}, headers=HEADERS
     )
+
+
+# --- Website sign-ups ------------------------------------------------------------------------
+
+
+@router.get("/signups", response_class=HTMLResponse)
+def signups_page(request: Request, session: Session = Depends(get_session)):
+    signed = _page(session, request)
+    rows = list(session.execute(select(Signup).order_by(Signup.id.desc()).limit(300)).scalars())
+    waiting = [s for s in rows if s.status in signups.OPEN]
+    done = [s for s in rows if s.status not in signups.OPEN][:50]
+    return _render(request, "signups.html", {
+        "signed": signed, "nav": "signups", "waiting": waiting[::-1], "done": done, "csrf": signed.session.csrf_token,
+        "link": signups.send_link, "sandbox": get_settings().whatsapp_sandbox,
+    })  # fmt: skip
+
+
+def _signup(session: Session, signup_id: int) -> Signup:
+    signup = session.get(Signup, signup_id)
+    if signup is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return signup
+
+
+@router.post("/signups/{signup_id}/{action}")
+def signup_action(
+    request: Request, signup_id: int, action: str, csrf: str = Form(""), code: str = Form(""),
+    session: Session = Depends(get_session),
+):  # fmt: skip
+    signed = _approver_guard(session, request, csrf)
+    if action not in ("code", "activated", "dismiss"):
+        raise HTTPException(status_code=404, detail="Not found")
+    signup, now = _signup(session, signup_id), utcnow()
+    if signup.status not in signups.OPEN:
+        return _back("/admin/signups", "Already done.")
+    signup.handled_by, signup.handled_at = signed.admin.email, now
+    if action == "code":
+        code = code.strip()
+        if not signups.CODE.match(code):
+            return _back("/admin/signups", "That doesn't look like a Kapso code (letters and digits, like ABC123).")
+        signup.code, signup.status = code.upper(), SignupStatus.CODE_SENT
+        msg = f"Code saved for {signup.name}: tap Send them the code."
+    elif action == "activated":
+        signup.status, signup.activated_at = SignupStatus.ACTIVATED, now
+        msg = f"{signup.name} marked activated."
+    else:
+        signup.status = SignupStatus.DISMISSED
+        msg = f"{signup.name}'s sign-up dismissed."
+    activity.record(session, request, f"signup_{action}", signed.admin.email, now, signup=signup.name)
+    session.commit()
+    return _back("/admin/signups", msg)
 
 
 # --- Rider applications ------------------------------------------------------------------------
