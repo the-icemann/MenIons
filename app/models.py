@@ -771,7 +771,7 @@ class Signup(Base):
     sells: Mapped[str | None] = mapped_column(Text)
     area: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(12), default=SignupStatus.NEW, server_default="NEW", index=True)
-    code: Mapped[str | None] = mapped_column(String(12))
+    code: Mapped[str | None] = mapped_column(Text)  # what the person sends Kapso to activate
     agreed_at: Mapped[datetime] = mapped_column(TZDateTime)
     created_at: Mapped[datetime] = mapped_column(TZDateTime)
     handled_by: Mapped[str | None] = mapped_column(Text)

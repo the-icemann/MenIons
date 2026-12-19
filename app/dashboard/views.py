@@ -687,10 +687,13 @@ def signup_action(
         return _back("/admin/signups", "Already done.")
     signup.handled_by, signup.handled_at = signed.admin.email, now
     if action == "code":
-        code = code.strip()
-        if not signups.CODE.match(code):
-            return _back("/admin/signups", "That doesn't look like a Kapso code (letters and digits, like ABC123).")
-        signup.code, signup.status = code.upper(), SignupStatus.CODE_SENT
+        text = signups.activation_text(code)
+        if not text:
+            return _back(
+                "/admin/signups",
+                "Paste Kapso's Open WhatsApp link for the sandbox number (or its 6-character code).",
+            )
+        signup.code, signup.status = text, SignupStatus.CODE_SENT
         msg = f"Code saved for {signup.name}: tap Send them the code."
     elif action == "activated":
         signup.status, signup.activated_at = SignupStatus.ACTIVATED, now

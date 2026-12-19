@@ -2,8 +2,8 @@
 
 The website's sign-up function (on Vercel) posts here with the shared SIGNUP_SECRET. While the bot
 answers on Kapso's sandbox, only numbers activated by hand can reach it: an admin adds the number
-in Kapso, types the activation code on the dashboard, and sends the person a ready-made WhatsApp
-message with a one-tap link. The sign-up is marked activated as soon as they write to the bot.
+a session in Kapso, pastes its Open WhatsApp link (or code) on the dashboard, and sends the person a
+ready-made WhatsApp message with that one-tap link. The sign-up is marked activated as soon as they write to the bot.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import hmac
 import logging
 import re
 from datetime import datetime
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -33,6 +33,27 @@ router = APIRouter()
 OPEN = (SignupStatus.NEW, SignupStatus.CODE_SENT)
 SAVE_AS = "Menions services"
 CODE = re.compile(r"^[A-Za-z0-9]{4,12}$")
+WHATSAPP_HOSTS = {"wa.me", "api.whatsapp.com", "whatsapp.com", "www.whatsapp.com", "web.whatsapp.com"}
+
+
+def activation_text(pasted: str) -> str | None:
+    """What the person must send Kapso to activate, from the pasted Open WhatsApp link or a bare code.
+
+    Kapso's sandbox codes are case-sensitive, so the text is kept exactly as given. Returns None
+    when it isn't a code, or is a WhatsApp link to a number other than the bot's.
+    """
+    pasted = pasted.strip()
+    if CODE.match(pasted):
+        return pasted
+    url = urlsplit(pasted if "://" in pasted else f"https://{pasted}")
+    if (url.hostname or "").lower() not in WHATSAPP_HOSTS:
+        return None
+    query = parse_qs(url.query)
+    to = (query.get("phone") or [url.path.strip("/")])[0]  # api.whatsapp.com/send?phone= or wa.me/<number>
+    if re.sub(r"\D", "", to) != bot_number():
+        return None
+    text = (query.get("text") or [""])[0].strip()
+    return text if 0 < len(text) <= 500 else None
 
 
 class SignupIn(BaseModel):
