@@ -1,4 +1,4 @@
-"""Repairing photos that were saved wrongly.
+"""Repairing photos that were saved wrongly, or lost from the disk.
 
 Before December 2026 the media download didn't follow Kapso's redirect, so some "photos" on disk
 are the redirect's empty or HTML body, not an image, and the dashboard showed a blank page. Their
@@ -10,7 +10,6 @@ a sign-up's photos, by their order. WhatsApp keeps media for about 30 days.
 from __future__ import annotations
 
 import logging
-import os
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
@@ -34,10 +33,9 @@ def file_type(path: str) -> str | None:
 
 
 def needs_repair(raw: str | None) -> bool:
-    """A saved file that exists but isn't an image (a missing file is a lost-volume problem)."""
-    return bool(raw) and not raw.startswith((MEDIA_REF, "http:", "https:")) and os.path.isfile(raw) and (
-        file_type(raw) is None
-    )
+    """A saved photo that is missing (its disk was replaced: a deploy without a volume) or isn't an
+    image (an old download bug). Either way the original message can be downloaded again."""
+    return bool(raw) and not raw.startswith((MEDIA_REF, "http:", "https:")) and file_type(raw) is None
 
 
 def _images_from(session: Session, phone: str) -> list[tuple[datetime, str, str | None]]:
