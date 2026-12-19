@@ -8,7 +8,7 @@ import logging
 import os
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import billing, orders, parcels, plans, service_area, signups
+from app import media as stored
 from app import merchants as shops
 from app import riders as rider_apps
 from app.bots import admin as admin_bot
@@ -39,6 +40,7 @@ from app.models import (
     AdminUser,
     AppSetting,
     AreaCheck,
+    BikeCheck,
     BikePhoto,
     Conversation,
     Media,
@@ -169,7 +171,10 @@ def _photo(raw: str | None) -> Response:
     if not os.path.isfile(path):
         # Saved once, gone now: the disk it was on was replaced (a deploy without a volume).
         return _placeholder("Photo file missing", "Lost from the server's disk: check the Railway volume")
-    return FileResponse(path, media_type="image/jpeg", headers=HEADERS)
+    kind = stored.file_type(path)
+    if kind is None:
+        return _placeholder("The saved file isn't a photo", "WhatsApp no longer has the original")
+    return FileResponse(path, media_type=kind, headers=HEADERS)
 
 
 def _cookie(response: Response, name: str, value: str, max_age: int, path: str = "/admin") -> None:
@@ -394,7 +399,11 @@ def merchant_photo(request: Request, merchant_id: int, index: int, session: Sess
     photos = list(merchant.sample_photos or [])
     if not 0 <= index < len(photos):
         return _photo(None)
-    found = refetch_media(photos[index], f"shop-{merchant.id}-sample-{index}")
+    name = f"shop-{merchant.id}-sample-{index}"
+    found = refetch_media(photos[index], name)
+    if stored.needs_repair(found):
+        before = merchant.created_at + timedelta(minutes=1)
+        found = stored.repair_in_order(session, merchant.phone, before, len(photos), index, name) or found
     if found != photos[index]:
         photos[index] = found
         merchant.sample_photos = photos
@@ -412,9 +421,13 @@ def _order(session: Session, order_id: int) -> Order:
     return order
 
 
-def _stored_photo(session: Session, row: Media | BikePhoto, name: str) -> FileResponse:
-    """Show a saved photo, downloading it first if that failed when it was sent."""
+def _stored_photo(session: Session, row: Media | BikePhoto, name: str, rider_id: int | None) -> Response:
+    """Show a saved photo, downloading it first if that failed when it was sent, or again if
+    what was saved isn't an image."""
     found = refetch_media(row.url, name)
+    rider = session.get(Rider, rider_id) if rider_id else None
+    if stored.needs_repair(found) and rider is not None and row.at is not None:
+        found = stored.repair_near(session, rider.phone, row.at, name) or found
     if found != row.url:
         row.url = found
         session.commit()
@@ -558,14 +571,17 @@ def order_photo(request: Request, order_id: int, media_id: int, session: Session
     order, media = _order(session, order_id), session.get(Media, media_id)
     if media is None or media.order_id != order.id:
         return _photo(None)
-    return _stored_photo(session, media, f"{order.code}-{media.kind}-{media.id}")
+    return _stored_photo(session, media, f"{order.code}-{media.kind}-{media.id}", media.rider_id)
 
 
 @router.get("/bike-photos/{photo_id}")
 def bike_photo(request: Request, photo_id: int, session: Session = Depends(get_session)):
     _page(session, request)
     photo = session.get(BikePhoto, photo_id)
-    return _stored_photo(session, photo, f"bike-photo-{photo.id}") if photo is not None else _photo(None)
+    if photo is None:
+        return _photo(None)
+    check = session.get(BikeCheck, photo.bike_check_id)
+    return _stored_photo(session, photo, f"bike-photo-{photo.id}", check.rider_id if check else None)
 
 
 @router.post("/merchants/{merchant_id}/approve")
@@ -817,7 +833,12 @@ def application_photo(request: Request, app_id: int, kind: str, session: Session
     app = _application(session, app_id)
     raw = (app.photos or {}).get(kind) if kind in rider_apps.PHOTO_KINDS else None
     if raw:
-        found = refetch_media(raw, f"apply-{app.id}-{kind}")
+        name = f"apply-{app.id}-{kind}"
+        found = refetch_media(raw, name)
+        if stored.needs_repair(found):
+            kinds = list(rider_apps.PHOTO_KINDS)
+            before = app.submitted_at + timedelta(minutes=1)
+            found = stored.repair_in_order(session, app.phone, before, len(kinds), kinds.index(kind), name) or found
         if found != raw:
             app.photos = {**app.photos, kind: found}
             session.commit()

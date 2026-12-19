@@ -173,9 +173,9 @@ def test_download_media_looks_up_the_url_then_fetches_it():
         seen.append(request)
         if request.url.path.endswith("/MEDIA1"):
             return httpx.Response(200, json={"url": "https://media.example.test/file/abc", "mime_type": "image/jpeg"})
-        return httpx.Response(200, content=b"\xff\xd8jpeg")
+        return httpx.Response(200, content=b"\xff\xd8\xffjpeg")
 
-    assert cloud(handler).download_media("MEDIA1") == b"\xff\xd8jpeg"
+    assert cloud(handler).download_media("MEDIA1") == b"\xff\xd8\xffjpeg"
     assert [str(r.url) for r in seen] == [
         "https://api.kapso.ai/meta/whatsapp/v24.0/MEDIA1?phone_number_id=106540352242922",  # Kapso needs it
         "https://media.example.test/file/abc",
@@ -191,9 +191,9 @@ def test_download_media_from_a_meta_link_keeps_the_key():
         seen.append(request)
         if request.url.path.endswith("/MEDIA1"):
             return httpx.Response(200, json={"url": "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1"})
-        return httpx.Response(200, content=b"jpeg")
+        return httpx.Response(200, content=b"\xff\xd8\xffjpeg")
 
-    assert cloud(handler).download_media("MEDIA1") == b"jpeg"
+    assert cloud(handler).download_media("MEDIA1") == b"\xff\xd8\xffjpeg"
     assert seen[1].headers["x-api-key"] == "kapso-key"
 
 
@@ -203,10 +203,10 @@ def test_download_media_uses_kapsos_link_first_and_falls_back_to_the_lookup():
     def handler(request):
         seen.append(str(request.url))
         if request.url.host == "api.kapso.ai" and request.url.path.startswith("/media/"):
-            return httpx.Response(200, content=b"from-link")
-        return httpx.Response(200, content=b"x")
+            return httpx.Response(200, content=b"\xff\xd8\xfffrom-link")
+        return httpx.Response(200, content=b"\xff\xd8\xffx")
 
-    assert cloud(handler).download_media("M1", "https://api.kapso.ai/media/abc") == b"from-link"
+    assert cloud(handler).download_media("M1", "https://api.kapso.ai/media/abc") == b"\xff\xd8\xfffrom-link"
     assert seen == ["https://api.kapso.ai/media/abc"]
 
     seen.clear()
@@ -217,12 +217,12 @@ def test_download_media_uses_kapsos_link_first_and_falls_back_to_the_lookup():
             return httpx.Response(404, json={"error": {"message": "gone"}})
         if request.url.path.endswith("/M1"):
             return httpx.Response(200, json={"url": "https://api.kapso.ai/files/m1"})
-        return httpx.Response(200, content=b"from-lookup")
+        return httpx.Response(200, content=b"\xff\xd8\xfffrom-lookup")
 
-    assert cloud(broken_link).download_media("M1", "https://api.kapso.ai/media/abc") == b"from-lookup"
+    assert cloud(broken_link).download_media("M1", "https://api.kapso.ai/media/abc") == b"\xff\xd8\xfffrom-lookup"
     # A link anywhere but Kapso is ignored: the key isn't sent to it.
     seen.clear()
-    assert cloud(broken_link).download_media("M1", "https://evil.example/media/abc") == b"from-lookup"
+    assert cloud(broken_link).download_media("M1", "https://evil.example/media/abc") == b"\xff\xd8\xfffrom-lookup"
     assert not any("evil.example" in u for u in seen)
 
 
@@ -305,3 +305,27 @@ def test_a_timeout_after_sending_is_not_retried():
 def test_a_response_without_a_message_id_is_an_error():
     with pytest.raises(WhatsAppError, match="no message id"):
         cloud(lambda request: httpx.Response(200, json={"messages": []})).send_text(PHONE, "Hi")
+
+
+def test_download_media_follows_kapsos_redirect_without_sending_the_key_to_storage():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.host == "api.kapso.ai":
+            return httpx.Response(302, headers={"location": "https://storage.example.test/signed/abc?sig=1"})
+        return httpx.Response(200, content=b"\xff\xd8\xffphoto")
+
+    assert cloud(handler).download_media("M1", "https://api.kapso.ai/media/abc") == b"\xff\xd8\xffphoto"
+    assert [r.url.host for r in seen] == ["api.kapso.ai", "storage.example.test"]
+    assert "x-api-key" not in seen[1].headers
+
+
+def test_download_media_refuses_what_is_not_an_image():
+    def handler(request):
+        if request.url.path.endswith("/M1"):
+            return httpx.Response(200, json={"url": "https://api.kapso.ai/files/m1"})
+        return httpx.Response(200, content=b"<html>sign in</html>", headers={"content-type": "text/html"})
+
+    with pytest.raises(WhatsAppError, match="not an image"):
+        cloud(handler).download_media("M1")
