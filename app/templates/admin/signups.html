@@ -6,7 +6,8 @@
   {% if sandbox %}While the bot runs on Kapso's sandbox, activate each one: <b>1.</b> add their number in Kapso
   (WhatsApp → Sandbox → Add Test Number) <b>2.</b> type the 6-character code here <b>3.</b> tap <i>Send them the code</i>
   and send the message from your WhatsApp. The code lasts 15 minutes. When they write to the bot, the sign-up is marked activated by itself.{% endif %}</p>
-{% if sandbox %}<p><a class="btn small" href="https://app.kapso.ai" target="_blank" rel="noopener">Open Kapso</a></p>{% endif %}
+{% if sandbox %}<p><a class="btn primary small" href="{{ kapso_url }}" target="kapso" rel="opener" data-kapso>Open Kapso sandbox</a>
+  <span class="small muted">opens beside this page; add the number there with <i>Add Test Number</i></span></p>{% endif %}
 
 <h2>Waiting ({{ waiting | length }})</h2>
 <div class="panel scroll">
@@ -16,7 +17,8 @@
     <tbody>
     {% for s in waiting %}
       <tr>
-        <td>{{ s.name }}<div class="small muted">{{ s.phone | phone }}</div></td>
+        <td>{{ s.name }}<div class="small muted">{{ s.phone | phone }}</div>
+          <button class="btn small" type="button" data-copy="{{ s.phone }}" style="margin-top:4px">Copy number</button></td>
         <td>{% if s.kind == "shop" %}<b>Shop</b>: {{ s.shop_name }}{% if s.sells %}<div class="small muted">{{ s.sells }}</div>{% endif %}{% else %}<b>Ride</b>{% endif %}</td>
         <td class="small">{{ s.area or "—" }}</td>
         <td class="small">{{ s.created_at | when }}</td>
@@ -61,4 +63,23 @@
   </table>
   {% else %}<p class="muted" style="margin:0">None yet.</p>{% endif %}
 </div>
+<script>
+  (function () {
+    // Kapso's dashboard can't be shown inside ours (it forbids framing), so it opens in a window beside it.
+    document.querySelectorAll("[data-kapso]").forEach(function (a) {
+      a.addEventListener("click", function (e) {
+        var w = Math.min(760, Math.round(screen.availWidth / 2));
+        var win = window.open(a.href, "kapso", "popup,width=" + w + ",height=" + screen.availHeight + ",left=" + (screen.availWidth - w) + ",top=0");
+        if (win) { e.preventDefault(); win.focus(); }
+      });
+    });
+    document.querySelectorAll("[data-copy]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var done = function () { var t = b.textContent; b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = t; }, 1500); };
+        if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy).then(done, function () { prompt("Copy this number:", b.dataset.copy); });
+        else prompt("Copy this number:", b.dataset.copy);
+      });
+    });
+  })();
+</script>
 {% endblock %}

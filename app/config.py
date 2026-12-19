@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     # Shared with the website's sign-up function (Vercel): it sends this in X-Signup-Secret.
     # Empty: sign-ups are refused.
     signup_secret: str = ""
+    # Kapso's page where sandbox test numbers are added (Sign-ups opens it beside the dashboard).
+    kapso_sandbox_url: str = "https://app.kapso.ai/projects/83f2ad52-c706-4461-a936-73b4e8c6aed1/phone_numbers"
     # Where merchants send plan payments.
     momo_pay_number: str = ""
     momo_pay_name: str = ""
