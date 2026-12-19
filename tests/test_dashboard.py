@@ -758,7 +758,7 @@ def test_whatsapp_errors_are_explained_and_folded(web, session):
 def _saved(tmp_path, monkeypatch, name="p.jpg"):
     monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
     path = tmp_path / name
-    path.write_bytes(b"jpeg bytes")
+    path.write_bytes(b"\xff\xd8\xffjpeg bytes")
     return str(path)
 
 
@@ -782,7 +782,7 @@ def test_a_delivery_shows_its_photos_and_everything_that_happened(web, session, 
     assert f"/admin/orders/{order.id}/photos/{photo.id}" in page
     assert "Given to Okello P" in page and "taken from Musa K" in page and "Parcel is with" in page
     assert f">{order.drop_code}<" not in page  # the customer's code is nobody else's business
-    assert web.get(f"/admin/orders/{order.id}/photos/{photo.id}").content == b"jpeg bytes"
+    assert web.get(f"/admin/orders/{order.id}/photos/{photo.id}").content == b"\xff\xd8\xffjpeg bytes"
     other = book(session, shop)
     assert web.get(f"/admin/orders/{other.id}/photos/{photo.id}").status_code == 404
     assert web.get("/admin/orders/999999").status_code == 404
@@ -818,6 +818,41 @@ def test_a_photo_that_cannot_be_shown_says_why(web, session, tmp_path, monkeypat
     assert b"Photo file missing" in second.content and b"Railway volume" in second.content
 
 
+def test_a_saved_file_that_is_not_an_image_is_downloaded_again(web, session, tmp_path, monkeypatch, fake_provider):  # noqa: F811, E501
+    """Kapso's redirect body was once saved as the photo. The original image message is found in the
+    stored webhooks (the rider's phone, around the time the photo was saved) and downloaded again."""
+    from app.models import WebhookEvent
+
+    signed_in(web, session)
+    monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
+    rider = make_rider(session)
+    order = book(session, make_merchant(session))
+    bad = tmp_path / "bad.jpg"
+    bad.write_bytes(b"")  # what the redirect left
+    photo = Media(order_id=order.id, kind="pickup", rider_id=rider.id, url=str(bad), at=T0)
+    session.add(photo)
+    raw = {"message": {"id": "wamid.IMG1", "from": rider.phone.lstrip("+"), "type": "image", "image": {"id": "mid9"},
+                       "kapso": {"direction": "inbound", "media_url": "https://api.kapso.ai/media/mid9"}}}
+    session.add(WebhookEvent(provider_message_id="wamid.IMG1", kind="message", raw=raw, received_at=T0 + timedelta(seconds=1)))
+    session.flush()
+    fake_provider.media["mid9"] = b"\xff\xd8\xffreal"
+    shown = web.get(f"/admin/orders/{order.id}/photos/{photo.id}")
+    assert shown.headers["content-type"] == "image/jpeg" and shown.content == b"\xff\xd8\xffreal"
+    assert photo.url != str(bad)
+
+
+def test_a_saved_file_that_is_not_an_image_and_cannot_be_repaired_says_so(web, session, tmp_path, monkeypatch):
+    signed_in(web, session)
+    monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
+    order = book(session, make_merchant(session))
+    bad = tmp_path / "bad.jpg"
+    bad.write_bytes(b"<html>redirect</html>")
+    photo = Media(order_id=order.id, kind="pickup", url=str(bad), at=T0)
+    session.add(photo)
+    session.flush()
+    assert b"saved file" in web.get(f"/admin/orders/{order.id}/photos/{photo.id}").content
+
+
 def test_photos_off_a_volume_are_flagged_in_production(session, monkeypatch, tmp_path):
     from app import worker
     from app.messaging import media_on_volume
@@ -844,4 +879,4 @@ def test_the_rider_page_shows_bike_photos(web, session, tmp_path, monkeypatch):
     session.flush()
     page = web.get(f"/admin/riders/{rider.id}").text
     assert "Left mirror broken" in page and f"/admin/bike-photos/{photo.id}" in page
-    assert web.get(f"/admin/bike-photos/{photo.id}").content == b"jpeg bytes"
+    assert web.get(f"/admin/bike-photos/{photo.id}").content == b"\xff\xd8\xffjpeg bytes"

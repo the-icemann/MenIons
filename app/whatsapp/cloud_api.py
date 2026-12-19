@@ -18,6 +18,19 @@ log = logging.getLogger(__name__)
 RETRY_DELAYS = (0.5, 2.0)  # seconds before the 2nd and 3rd attempt
 
 
+def image_type(data: bytes) -> str | None:
+    """The image's MIME type from its first bytes, or None if it isn't a JPEG, PNG, WebP or GIF."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return None
+
+
 def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower() if url.startswith("https://") else ""
 
@@ -153,23 +166,43 @@ class CloudApiProvider:
         return self._send(phone, {"type": "template", "template": template})
 
     def download_media(self, media_id: str, url: str | None = None) -> bytes:
-        """A photo someone sent us.
+        """A photo someone sent us, as image bytes (anything else raises).
 
         Kapso puts a download link in its webhook (message.kapso.media_url, on api.kapso.ai): tried
-        first, with our key, which is only ever sent to Kapso's own host. Otherwise, or if that
-        fails, the Cloud API's two steps: look up a short-lived URL (Kapso needs phone_number_id
-        on this lookup), then download it.
+        first. Otherwise, or if that fails, the Cloud API's two steps: look up a short-lived URL
+        (Kapso needs phone_number_id on this lookup), then download it. Redirects are followed by
+        hand: our key goes only to Kapso or Meta hosts, never to the storage a link redirects to.
         """
         if url and _is_kapso(url):
             try:
-                return self._request("GET", url).content
-            except WhatsAppError:
-                log.warning("kapso media link failed; looking the media up instead")
+                return self._fetch_image(url)
+            except WhatsAppError as exc:
+                log.warning("kapso media link failed (%s); looking the media up instead", exc)
         meta = self._request("GET", f"{self.base_url}/{media_id}", params={"phone_number_id": self.phone_number_id})
-        link = meta.json()["url"]
-        if _is_kapso(link) or _is_meta(link):
-            return self._request("GET", link).content
-        # Anywhere else (a pre-signed storage link): fetched without our key, which never leaves Kapso/Meta.
-        response = self.client.get(link)
-        response.raise_for_status()
-        return response.content
+        body = meta.json()
+        link = body.get("url") or body.get("download_url")
+        if not link:
+            raise WhatsAppError(meta.status_code, "media_no_url", f"media lookup gave no URL: {sorted(body)}")
+        return self._fetch_image(link)
+
+    def _fetch_image(self, url: str) -> bytes:
+        for _ in range(5):
+            if _is_kapso(url) or _is_meta(url):
+                response = self._request("GET", url)
+            else:
+                try:
+                    response = self.client.get(url)
+                except httpx.HTTPError as exc:
+                    raise WhatsAppError(None, "media_fetch", str(exc)) from None
+                if response.status_code >= 400:
+                    raise WhatsAppError(response.status_code, "media_fetch", "storage refused the download")
+            if response.is_redirect and response.headers.get("location"):
+                url = str(response.url.join(response.headers["location"]))
+                continue
+            data = response.content
+            if image_type(data) is None:
+                kind = response.headers.get("content-type", "?")
+                detail = f"got {kind}, {len(data)} bytes, not an image"
+                raise WhatsAppError(response.status_code, "media_not_image", detail)
+            return data
+        raise WhatsAppError(None, "media_redirects", "too many redirects")
