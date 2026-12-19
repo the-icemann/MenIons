@@ -35,7 +35,7 @@ def job_buttons(order: Order) -> list[tuple[str, str]]:
     """What the rider of this job can do next."""
     if order.status == OrderStatus.ASSIGNED:
         return [(f"pu:{order.id}", "Picked up"), (f"gb:{order.id}", "Can't do it")]
-    return [(f"dl:{order.id}", "Delivered"), (f"fl:{order.id}", "Couldn't deliver")]
+    return [(f"arr:{order.id}", "I've arrived"), (f"dl:{order.id}", "Delivered"), (f"fl:{order.id}", "Couldn't deliver")]
 
 
 def collect_point(session: Session, order: Order, merchant: Merchant) -> tuple[str, float | None, float | None]:
@@ -246,10 +246,13 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
                 )
 
         elif kind == "notify_admin_delivery_failed":
+            from app import parcels  # it imports this module's neighbours
+
             notify_admins(
                 session,
                 f"⚠️ Delivery failed: {order.code} ({merchant.shop_name} → {order.customer_name}). "
-                f"Rider: {rider.name if rider else '-'}.\nReschedule: /reschedule {order.code}  Cancel: /cancel {order.code}",
+                f"Rider: {rider.name if rider else '-'}. {parcels.failure_summary(session, order)}\n"
+                f"Review it, and track the parcel back: {get_settings().public_base_url.rstrip('/')}/admin/orders/{order.id}",
             )
 
         elif kind == "notify_order_cancelled" and order.area_check in (AreaCheck.OUTSIDE, AreaCheck.REFUSED):

@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import billing, orders, plans, service_area, signups
+from app import billing, orders, parcels, plans, service_area, signups
 from app import merchants as shops
 from app import riders as rider_apps
 from app.bots import admin as admin_bot
@@ -307,6 +307,7 @@ def overview(request: Request, session: Session = Depends(get_session)):
     o = data.overview(session, now)
     return _render(request, "overview.html", {
         "signed": signed, "nav": "overview", "o": o, "alerts": alerts.cards(o.alerts),
+        "arrivals": alerts.cards(o.arrivals),
         "periods": data.money_periods(session, now), "daily": daily,
         "daily_max": max([v for _, v in daily] + [1]),
     })  # fmt: skip
@@ -320,6 +321,7 @@ def approvals(request: Request, session: Session = Depends(get_session)):
     return _render(request, "approvals.html", {
         "signed": signed, "nav": "approvals", "shops": held, "applications": waiting, "decided": decided,
         "payments": data.payments_to_confirm(session), "area_reviews": data.area_reviews(session),
+        "failed": data.failed_parcels(session), "step_labels": parcels.STEP_LABELS,
         "csrf": signed.session.csrf_token,
         "held_requests": {m.id: data.merchant_detail(session, m, utcnow()).held for m in held},
     })  # fmt: skip
@@ -422,10 +424,70 @@ def order_page(request: Request, order_id: int, session: Session = Depends(get_s
     signed = _page(session, request)
     order = _order(session, order_id)
     area = service_area.check(order.drop_lat, order.drop_lng) if order.drop_lat is not None else None
+    failed = OrderStatus.FAILED
     return _render(request, "order.html", {
         "signed": signed, "nav": "orders", "o": order, "d": data.order_detail(session, order), "labels": STATUS_LABELS,
         "area": area, "area_name": service_area.AREA_NAME, "csrf": signed.session.csrf_token,
+        "arrival": orders.arrival(session, order) if order.status in (OrderStatus.PICKED_UP, failed) else None,
+        "radius": parcels.ARRIVAL_RADIUS_M, "step_labels": parcels.STEP_LABELS,
+        "next_steps": parcels.NEXT_STEPS.get(order.parcel_return or "", ()) if order.status == failed else (),
     })  # fmt: skip
+
+
+@router.post("/orders/{order_id}/parcel/{action}")
+def order_parcel_step(
+    request: Request, order_id: int, action: str, csrf: str = Form(""), session: Session = Depends(get_session)
+):
+    """A failed parcel's way back: received at the office, sent out again, the shop collects it,
+    we take it back, back with the shop. Owners and admins alike."""
+    signed = _approver_guard(session, request, csrf)
+    if action not in ("received", "redeliver", "shop_collects", "we_return", "back_with_shop"):
+        raise HTTPException(status_code=404, detail="Not found")
+    order = _order(session, order_id)
+    back, now, email = f"/admin/orders/{order.id}", utcnow(), signed.admin.email
+    discard_outbox(session)
+    try:
+        if action == "redeliver":
+            steps = parcels.NEXT_STEPS.get(order.parcel_return or "", ())
+            if order.status != OrderStatus.FAILED or "redeliver" not in steps:
+                raise parcels.ParcelError("confirm the parcel is at the office first")
+            held = order.drop_used
+            side_effects = orders.transition(session, order, OrderStatus.READY, Actor.ADMIN, actor_id=email, at=now)
+            effects.run(session, side_effects)
+            used = "" if held else " It used one of the shop's drops (the last one was given back)."
+            msg = f"{order.code} is back in the queue: riders collect it at the office.{used}"
+        else:
+            msg = parcels.office_step(session, order, action, email, now)
+    except (parcels.ParcelError, orders.InvalidTransition, orders.TransitionConditionFailed) as exc:
+        session.rollback()
+        return _back(back, str(exc))
+    activity.record(session, request, "parcel_step", email, now, order=order.code, step=action)
+    _commit_and_send(session, now)
+    return _back(back, msg)
+
+
+@router.post("/orders/{order_id}/review/{decision}")
+def order_failure_review(
+    request: Request, order_id: int, decision: str, note: str = Form(""), csrf: str = Form(""),
+    session: Session = Depends(get_session),
+):  # fmt: skip
+    """The office's review of a failed delivery: give the drop back, or keep it used (with a
+    reason the shop is told). Owners and admins alike."""
+    signed = _approver_guard(session, request, csrf)
+    if decision not in ("give_back", "keep"):
+        raise HTTPException(status_code=404, detail="Not found")
+    order = _order(session, order_id)
+    back, now, email = f"/admin/orders/{order.id}", utcnow(), signed.admin.email
+    discard_outbox(session)
+    try:
+        msg = parcels.review_failure(session, order, email, decision == "give_back", note, now)
+    except parcels.ParcelError as exc:
+        session.rollback()
+        return _back(back, str(exc))
+    kind = "failure_drop_returned" if decision == "give_back" else "failure_drop_kept"
+    activity.record(session, request, kind, email, now, order=order.code, note=note.strip()[:300] or None)
+    _commit_and_send(session, now)
+    return _back(back, msg)
 
 
 @router.post("/orders/{order_id}/area/{action}")

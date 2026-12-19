@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import billing, moveback, orders, plans, privacy, riders, shifts
+from app import billing, moveback, orders, parcels, plans, privacy, riders, shifts
 from app.bots import effects
 from app.bots import merchant as merchant_bot
 from app.bots import rider as rider_bot
@@ -63,6 +63,7 @@ HELP = """*Admin commands*
 /assign MNI-0001 0772123456 office: the same, when the parcel is at the office
 /reschedule MNI-0001: put a job back in the queue (if it was collected, bring the parcel to the office first)
 /cancel MNI-0001
+/notdelivered MNI-0001 [unreachable|refused|wrong_address|other]: mark a delivery failed when the rider can't (no GPS, dead phone)
 /unlock MNI-0001: reset wrong delivery codes
 /riders
 /applications: riders waiting for approval
@@ -371,6 +372,24 @@ def cmd_reschedule(session, admin, args, event):
         f"{order.code} is back in the queue; riders were offered it."
         + (" Riders are told to collect it at the office." if order.status in (S.PICKED_UP, S.FAILED) else ""),
     )  # fmt: skip
+
+
+def cmd_notdelivered(session, admin, args, event):
+    """The rider couldn't check in or mark it themselves: the office marks the delivery failed.
+    The parcel's way back starts as usual (the rider is asked to bring it to the office)."""
+    _need(args, 1, "/notdelivered MNI-0001 [unreachable|refused|wrong_address|other]")
+    order = _order(session, args[0])
+    reason = args[1].lower() if len(args) > 1 else "other"
+    if reason not in orders.FAIL_REASONS:
+        raise CommandError(f"the reason is one of {', '.join(sorted(orders.FAIL_REASONS))}")
+    reply = _transition(session, order, S.FAILED, admin, {"reason": reason, "by_office": True}, event,
+                        f"{order.code} marked not delivered ({reason.replace('_', ' ')}). Review it and track the "
+                        f"parcel back on the dashboard: {get_settings().public_base_url.rstrip('/')}/admin/orders/{order.id}")  # fmt: skip
+    rider = session.get(Rider, order.rider_id) if order.rider_id else None
+    if rider is not None:
+        box(session).text(rider.phone, f"The office marked {order.code} as not delivered.")
+        parcels.after_failure(session, order, rider)
+    return reply
 
 
 def cmd_cancel(session, admin, args, event):
@@ -942,6 +961,7 @@ COMMANDS: dict[str, Callable] = {
     "orders": cmd_orders,
     "assign": cmd_assign,
     "reschedule": cmd_reschedule,
+    "notdelivered": cmd_notdelivered,
     "cancel": cmd_cancel,
     "unlock": cmd_unlock,
     "riders": cmd_riders,

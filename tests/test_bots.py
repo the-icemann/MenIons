@@ -24,7 +24,7 @@ from app.models import (
     Rider,
 )
 from app.whatsapp.fake import FakeProvider
-from tests.conftest import T0, advance, book, fixture_payload, make_merchant, make_rider, phone
+from tests.conftest import T0, advance, arrive, book, fixture_payload, make_merchant, make_rider, phone
 
 S = OrderStatus
 ADMIN = "+256799999001"
@@ -362,10 +362,14 @@ def test_three_wrong_codes_lock_the_order_and_alert_admins(session):
 def test_failed_delivery_then_reschedule(session):
     merchant, rider = make_merchant(session), make_rider(session)
     order = advance(session, book(session, merchant), rider, S.PICKED_UP)
+    out = tap(session, rider.phone, f"fl:{order.id}")  # not checked in at the customer's yet
+    assert "check in where you are" in body(out, rider.phone) and "/c/" in body(out, rider.phone)
+    arrive(session, order, rider)
     out = tap(session, rider.phone, f"fl:{order.id}")
     assert f"fr:{order.id}:refused" in rows(out, rider.phone)
     out = pick(session, rider.phone, f"fr:{order.id}:refused")
-    assert order.status == S.FAILED and f"/reschedule {order.code}" in body(out, ADMIN)
+    assert order.status == S.FAILED and f"/admin/orders/{order.id}" in body(out, ADMIN)
+    assert (f"ret:{order.id}", "Parcel at office") in buttons(out, rider.phone)
     out = say(session, ADMIN, f"/reschedule {order.code}")
     assert order.status == S.READY and order.rider_id is None
     assert (f"acc:{order.id}", "Accept job") in buttons(out, rider.phone)

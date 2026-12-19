@@ -74,6 +74,27 @@
   {% else %}<p class="muted" style="margin:0">No shops waiting.</p>{% endif %}
 </div>
 
+<h2>Failed deliveries to deal with ({{ failed | length }})</h2>
+<div class="panel scroll">
+  {% if failed %}
+  <table>
+    <thead><tr><th>Order</th><th>Shop</th><th>Customer</th><th>Parcel</th><th>Review</th><th></th></tr></thead>
+    <tbody>
+    {% for o, m in failed %}
+      <tr>
+        <td><a href="/admin/orders/{{ o.id }}">{{ o.code }}</a><div class="small muted">{{ o.updated_at | when }}</div></td>
+        <td>{{ m.shop_name }}</td>
+        <td>{{ o.customer_name }}</td>
+        <td class="small">{{ step_labels.get(o.parcel_return, "-") }}</td>
+        <td class="small">{{ {"drop_returned": "drop given back", "drop_kept": "drop kept"}.get(o.failure_review, "not reviewed") }}</td>
+        <td><a class="btn primary small" href="/admin/orders/{{ o.id }}">Open</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">None.</p>{% endif %}
+</div>
+
 <h2>Rider applications ({{ applications | length }})</h2>
 <div class="panel scroll">
   {% if applications %}

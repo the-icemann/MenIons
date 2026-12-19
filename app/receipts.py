@@ -291,7 +291,10 @@ def issue_for_transition(
             ["Reason", str(data.get("reason", ""))],
             ["Attempted", when],
         ]
-        notes = ["The parcel was not delivered. This drop stays used; a reschedule does not use another."]
+        notes = [
+            "The parcel was not delivered. Our office reviews every failed delivery and tells you whether your drop "
+            "is given back. A re-delivery uses a drop only if this one was given back."
+        ]
         return [
             issue_receipt(
                 session,

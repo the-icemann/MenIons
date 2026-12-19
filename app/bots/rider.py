@@ -13,7 +13,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import eta, orders, shifts
+from app import eta, orders, parcels, shifts
 from app.bots import effects
 from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, short, step_of, text_of
 from app.clock import kampala_date
@@ -383,6 +383,9 @@ def _fail(session: Session, event: InboundEvent, conversation: Conversation, rid
         if order is None:
             show_menu(session, conversation, rider)
             return
+        if order.status == S.PICKED_UP and orders.arrival(session, order, rider.id) is None:
+            parcels.ask_arrival(session, order, rider, event.received_at, before_failing=True)
+            return
         rows = [{"id": f"fr:{order.id}:{key}", "title": title} for key, title in FAIL_REASONS]
         out.list(phone, f"Why couldn't you deliver {order.code}?", "Choose reason", [{"title": "Reason", "rows": rows}])
         return
@@ -395,12 +398,15 @@ def _fail(session: Session, event: InboundEvent, conversation: Conversation, rid
         side_effects = orders.transition(
             session, order, S.FAILED, "rider", rider.id, {"reason": reason}, at=event.received_at
         )
-    except (InvalidTransition, TransitionConditionFailed):
+    except (InvalidTransition, TransitionConditionFailed) as exc:
+        if getattr(exc, "reason", "") == "arrival_missing":
+            parcels.ask_arrival(session, order, rider, event.received_at, before_failing=True)
+            return
         show_menu(session, conversation, rider, f"{order.code} can't be marked failed now.")
         return
-    show_menu(
-        session, conversation, rider, f"Noted: {order.code} not delivered. Please bring the parcel back to the office."
-    )
+    clear(conversation)
+    box(session).text(phone, f"Noted: {order.code} not delivered.")
+    parcels.after_failure(session, order, rider)
     effects.run(session, side_effects, actor_phone=phone)
     _after_delivery(session, rider, order, event.received_at, failed=True)
 
@@ -806,6 +812,18 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
             box(session).text(
                 phone, f"📷 Send a photo of the parcel at {order.customer_name}'s, before you hand it over."
             )
+        return
+    if choice.startswith(("arr:", "ret:")):
+        order = _my_order(session, rider, choice[4:])
+        if order is None:
+            show_menu(session, conversation, rider)
+        elif choice.startswith("arr:"):
+            if order.status == S.PICKED_UP:
+                parcels.ask_arrival(session, order, rider, at)
+            else:
+                show_menu(session, conversation, rider, f"{order.code} is no longer out for delivery.")
+        else:
+            parcels.ask_parcel_back(session, order, rider, at)
         return
     if choice.startswith(("gb:", "gr:")):
         _hand_back(session, event, conversation, rider, choice)

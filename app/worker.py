@@ -7,6 +7,7 @@ Every 30 seconds:
   - rider shifts (app/shifts.py watch): shift reminders, late/no-show alerts, check-in
     reminders, closing idle shifts and shifts left open after the working day, bike-return nudges
   - jobs that aren't moving (app/jobs.py watch): not accepted, not collected, not delivered
+  - failed parcels not brought back to the office (app/parcels.py watch)
   - plan renewals (app/renewals.py): start renewals paid early, remind merchants to renew
 Once a day, after 07:00 Kampala time:
   - send the admins the daily check (sales, EFRIS, anything that doesn't add up)
@@ -28,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app import billing, jobs, payments, privacy, renewals, shifts
+from app import billing, jobs, parcels, payments, privacy, renewals, shifts
 from app.bots.effects import notify_admins
 from app.clock import KAMPALA, kampala_date, utcnow
 from app.db import get_sessionmaker
@@ -75,6 +76,7 @@ FREQUENT: list[tuple[str, Callable[[Session, datetime], object]]] = [
     ("efris_alerts", billing.alert_stale_fiscal),
     ("shift_watch", shifts.watch),
     ("job_watch", jobs.watch),
+    ("parcel_watch", parcels.watch),
     ("plan_renewals", renewals.watch),
 ]
 DAILY: list[tuple[str, Callable[[Session, datetime], object]]] = [

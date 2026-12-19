@@ -69,4 +69,25 @@
 {% else %}
 <div class="panel"><p class="muted" style="margin:0">Nothing needs attention. 🎉</p></div>
 {% endif %}
+
+<h2>Riders arrived today{% if arrivals %} <span class="pill">{{ arrivals | length }}</span>{% endif %}</h2>
+{% if arrivals %}
+<ul class="alerts">
+  {% for a in arrivals %}
+  <li class="alert {{ a.tone }}">
+    <span class="dot" aria-hidden="true"></span>
+    <div class="body">
+      <div class="top">
+        <span class="title">{{ a.title }}</span>
+        <time class="when" datetime="{{ a.at.isoformat() }}">{{ a.at | when }}</time>
+      </div>
+      {% if a.subject %}<div class="subject">{{ a.subject }}</div>{% endif %}
+      <p class="summary">{{ a.summary }}</p>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="panel"><p class="muted" style="margin:0">No arrival check-ins yet today.</p></div>
+{% endif %}
 {% endblock %}

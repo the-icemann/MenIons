@@ -16,7 +16,7 @@ from app.models import AdminAlert
 @dataclass
 class Card:
     kind: str
-    tone: str  # "warn" or "bad"
+    tone: str  # "ok", "warn" or "bad"
     title: str
     summary: str
     subject: str  # who or what it is about ("0780 448611", "order MNI-0004"); "" if nothing
@@ -103,6 +103,31 @@ def _card(a: AdminAlert) -> Card:
             d.get("status"), "The rider hasn't delivered it"
         )
         return card("warn", "Job not moving", f"{what} after {d.get('minutes', '?')} minutes.", order)
+    if kind in ("rider_arrived", "arrival_far"):
+        far = kind == "arrival_far"
+        where = f"{d.get('distance_m')} m" if d.get("distance_m") is not None else "?"
+        if d.get("distance_m") is not None and d["distance_m"] >= 1000:
+            where = f"{d['distance_m'] / 1000:.1f} km"
+        who, customer = d.get("rider") or "The rider", d.get("customer") or "the customer"
+        if d.get("distance_m") is not None:
+            summary = f"{who} checked in {where} from {customer}'s pin"
+        else:
+            summary = f"{who} checked in (no pin to compare)"
+        if far:
+            summary += ": too far to be there. Check before reviewing a failure."
+        return card("bad" if far else "ok", "Rider far from the customer" if far else "Rider arrived", summary, order)
+    if kind in ("parcel_back", "parcel_back_far"):
+        far = kind == "parcel_back_far"
+        summary = f"{d.get('rider') or 'The rider'} says the failed parcel is at the office. Confirm you have it."
+        if far:
+            summary = (f"{d.get('rider') or 'The rider'} tapped Parcel at office {d.get('distance_m', '?')} m from the "
+                       "office. Don't confirm until you have it.")  # fmt: skip
+        return card("bad" if far else "ok", "Parcel brought back" if not far else "Parcel 'back' far from the office",
+                    summary, order)  # fmt: skip
+    if kind == "parcel_not_back":
+        return card("warn", "Failed parcel not back",
+                    f"Still with {d.get('rider') or 'the rider'} {d.get('minutes', '?')} minutes after it failed.",
+                    order)  # fmt: skip
     if kind == "efris_overdue":
         return card("warn", "URA e-receipt overdue", "Issue it on URA's portal, then send /fdn.",
                     str(d.get("reference") or ""))  # fmt: skip

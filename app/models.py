@@ -58,6 +58,26 @@ class EventKind(StrEnum):
     TRANSITION = "transition"
     DROP_CODE_WRONG = "drop_code_wrong"
     DROP_CODE_RESET = "drop_code_reset"
+    ARRIVED = "arrived"  # the rider checked in (GPS) at the customer's place
+    PARCEL_RETURN = "parcel_return"  # a step of a failed parcel's way back (orders.parcel_return)
+    FAILURE_REVIEW = "failure_review"  # the office reviewed a failed delivery: drop back, or kept
+
+
+class ParcelReturn(StrEnum):
+    """Where a failed parcel is on its way back to the shop (orders.parcel_return)."""
+
+    WITH_RIDER = "with_rider"  # the delivery failed; the rider still has it
+    DROPPED_OFF = "dropped_off"  # the rider checked in at the office with it
+    RECEIVED = "received"  # someone at the office has it in hand
+    SHOP_COLLECTS = "shop_collects"  # the shop was told to collect it at the office
+    WE_RETURN = "we_return"  # the shop was told we're bringing it back
+    BACK_WITH_SHOP = "back_with_shop"  # the shop has it again: the end
+    REDELIVERY = "redelivery"  # it went back in the queue for another try
+
+
+class FailureReview(StrEnum):
+    DROP_RETURNED = "drop_returned"
+    DROP_KEPT = "drop_kept"
 
 
 class Role(StrEnum):
@@ -355,7 +375,7 @@ class CheckIn(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     rider_id: Mapped[int] = mapped_column(ForeignKey("riders.id"), index=True)
     shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"), index=True)
-    purpose: Mapped[str] = mapped_column(String(16))  # shift_start | during_shift
+    purpose: Mapped[str] = mapped_column(String(16))  # shift_start | during_shift | arrival | parcel_return
     token: Mapped[str] = mapped_column(String(64), unique=True)
     requested_at: Mapped[datetime] = mapped_column(TZDateTime)
     expires_at: Mapped[datetime] = mapped_column(TZDateTime)
@@ -366,6 +386,10 @@ class CheckIn(Base):
     accuracy_m: Mapped[float | None] = mapped_column(Float)
     # For the start of a shift on a company bike: was it at the office? NULL: not compared.
     at_office: Mapped[bool | None] = mapped_column(Boolean)
+    # arrival (at the customer's) and parcel_return (a failed parcel back at the office): the order,
+    # and how far the phone was from the customer's pin or the office (NULL: no pin to compare).
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    distance_m: Mapped[int | None] = mapped_column(Integer)
 
 
 class BikeCheck(Base):
@@ -426,6 +450,8 @@ class Order(Base):
         CheckConstraint("cod_ugx >= 0", name="cod_not_negative"),
         CheckConstraint("drop_code ~ '^[0-9]{4}$'", name="drop_code_four_digits"),
         CheckConstraint(_one_of("area_check", AreaCheck), name="area_check"),
+        CheckConstraint(_one_of("parcel_return", ParcelReturn), name="parcel_return"),
+        CheckConstraint(_one_of("failure_review", FailureReview), name="failure_review"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -458,6 +484,10 @@ class Order(Base):
     updated_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
     # Set when the data clean-up removed the customer's pin, directions and the photos.
     purged_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    # A failed delivery: where the parcel is on its way back (ParcelReturn), and the office's
+    # review (FailureReview; NULL: not reviewed yet). Both reset by each new failure.
+    parcel_return: Mapped[str | None] = mapped_column(String(16), index=True)
+    failure_review: Mapped[str | None] = mapped_column(String(16))
 
 
 class OrderEvent(Base):

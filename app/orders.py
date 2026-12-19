@@ -23,6 +23,7 @@ from app.config import get_settings
 from app.models import (
     Actor,
     AdminAlert,
+    CheckIn,
     EventKind,
     Media,
     Merchant,
@@ -30,6 +31,7 @@ from app.models import (
     Order,
     OrderEvent,
     OrderStatus,
+    ParcelReturn,
     Rider,
     order_code_seq,
 )
@@ -46,7 +48,9 @@ TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {
     (S.READY, S.ASSIGNED): frozenset({A.RIDER, A.ADMIN}),
     (S.ASSIGNED, S.PICKED_UP): frozenset({A.RIDER}),
     (S.PICKED_UP, S.DELIVERED): frozenset({A.RIDER}),
-    (S.PICKED_UP, S.FAILED): frozenset({A.RIDER}),
+    # The rider, once checked in at the customer's (arrived_at); the office, when the rider can't
+    # (no GPS, a dead phone): /notdelivered.
+    (S.PICKED_UP, S.FAILED): frozenset({A.RIDER, A.ADMIN}),
     (S.FAILED, S.READY): frozenset({A.ADMIN}),
     # A rider gives a job back before collecting it; the office can take it back, or give it to
     # another rider, at any stage.
@@ -231,6 +235,27 @@ def handed_back_by(session: Session, order: Order) -> set[int]:
     return {int(r) for r in rows if r}
 
 
+def arrival(session: Session, order: Order, rider_id: int | None = None) -> CheckIn | None:
+    """The rider's latest GPS check-in at the customer's place for this order, made since they
+    last collected it (an earlier attempt's doesn't count). None if they haven't checked in."""
+    rider_id = rider_id if rider_id is not None else order.rider_id
+    if rider_id is None:
+        return None
+    collected = session.execute(
+        select(func.max(OrderEvent.at)).where(
+            OrderEvent.order_id == order.id, OrderEvent.kind == EventKind.TRANSITION,
+            OrderEvent.to_status == S.PICKED_UP,
+        )
+    ).scalar()  # fmt: skip
+    q = select(CheckIn).where(
+        CheckIn.order_id == order.id, CheckIn.rider_id == rider_id, CheckIn.purpose == "arrival",
+        CheckIn.done_at.is_not(None),
+    )  # fmt: skip
+    if collected is not None:
+        q = q.where(CheckIn.done_at >= collected)
+    return session.execute(q.order_by(CheckIn.done_at.desc()).limit(1)).scalar()
+
+
 def _require_assigned_rider(order: Order, actor: str, actor_id: Any) -> None:
     if actor == A.RIDER and (actor_id is None or order.rider_id != actor_id):
         raise TransitionConditionFailed("not_assigned_rider", "only the rider assigned to this order can do this")
@@ -332,6 +357,17 @@ def transition(
     previous = order.rider_id if from_status in (S.ASSIGNED, S.PICKED_UP) else None
     taken_from = None
     with session.begin_nested():
+        if from_status == S.FAILED and to_status in (S.READY, S.ASSIGNED):
+            # Another try after a failed one. Free while the order still holds its drop; if the
+            # office gave the drop back (parcels.review_failure), it uses one, like a new booking.
+            if not order.drop_used:
+                merchant = _lock(session, Merchant, order.merchant_id)
+                refusal = plans.drop_refusal(merchant, at)
+                if refusal:
+                    raise TransitionConditionFailed(refusal, f"{merchant.shop_name} has no drop for a re-delivery")
+                plans.use_drop(merchant, order, at)
+                data["drop_used_again"] = True
+            order.parcel_return = ParcelReturn.REDELIVERY
         if previous is not None and to_status in (S.READY, S.ASSIGNED, S.CANCELLED):
             data["from_rider_id"] = previous
         if to_status == S.READY:
@@ -380,8 +416,12 @@ def transition(
 
         elif to_status == S.FAILED:
             _require_assigned_rider(order, actor, actor_id)
+            if actor == A.RIDER and arrival(session, order, actor_id) is None:
+                raise TransitionConditionFailed("arrival_missing", "check in at the customer's place first")
             if data.get("reason") not in FAIL_REASONS:
                 raise TransitionConditionFailed("fail_reason_missing", f"reason must be one of {sorted(FAIL_REASONS)}")
+            # The parcel's way back starts with the rider; the office reviews each failure anew.
+            order.parcel_return, order.failure_review = ParcelReturn.WITH_RIDER, None
 
         elif to_status == S.CANCELLED:
             if actor == A.MERCHANT and actor_id != order.merchant_id:
