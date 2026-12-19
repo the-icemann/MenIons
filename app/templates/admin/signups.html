@@ -3,11 +3,12 @@
 {% block content %}
 <h1>Sign-ups</h1>
 <p class="muted small">People who asked on menions.com to start as a shop or a rider.
-  {% if sandbox %}While the bot runs on Kapso's sandbox, activate each one: <b>1.</b> add their number in Kapso
-  (WhatsApp → Sandbox → Add Test Number) <b>2.</b> type the 6-character code here <b>3.</b> tap <i>Send them the code</i>
-  and send the message from your WhatsApp. The code lasts 15 minutes. When they write to the bot, the sign-up is marked activated by itself.{% endif %}</p>
+  {% if sandbox %}While the bot runs on Kapso's sandbox, activate each one: <b>1.</b> in Kapso, on Sandbox WhatsApp,
+  tap <i>Add session</i> <b>2.</b> right-click <i>Open WhatsApp</i> → <i>Copy link address</i>, and paste it here <b>3.</b> tap <i>Send them the code</i>
+  and send the message from your WhatsApp. Use one new session per person: the first phone to send its message is the one activated,
+  and it lasts 15 minutes. When they write to the bot, the sign-up is marked activated by itself.{% endif %}</p>
 {% if sandbox %}<p><a class="btn primary small" href="{{ kapso_url }}" target="kapso" rel="opener" data-kapso>Open Kapso sandbox</a>
-  <span class="small muted">opens beside this page; add the number there with <i>Add Test Number</i></span></p>{% endif %}
+  <span class="small muted">opens beside this page; tap <i>Add session</i> there</span></p>{% endif %}
 
 <h2>Waiting ({{ waiting | length }})</h2>
 <div class="panel scroll">
@@ -17,20 +18,19 @@
     <tbody>
     {% for s in waiting %}
       <tr>
-        <td>{{ s.name }}<div class="small muted">{{ s.phone | phone }}</div>
-          <button class="btn small" type="button" data-copy="{{ s.phone }}" style="margin-top:4px">Copy number</button></td>
+        <td>{{ s.name }}<div class="small muted">{{ s.phone | phone }}</div></td>
         <td>{% if s.kind == "shop" %}<b>Shop</b>: {{ s.shop_name }}{% if s.sells %}<div class="small muted">{{ s.sells }}</div>{% endif %}{% else %}<b>Ride</b>{% endif %}</td>
         <td class="small">{{ s.area or "—" }}</td>
         <td class="small">{{ s.created_at | when }}</td>
         <td>
           {% if s.status == "CODE_SENT" and s.code %}
             <a class="btn primary small" href="{{ link(s) }}" target="_blank" rel="noopener">Send them the code</a>
-            <div class="small muted">Code {{ s.code }} · {{ s.handled_at | when }} by {{ s.handled_by }}</div>
+            <div class="small muted">Link saved · {{ s.handled_at | when }} by {{ s.handled_by }}</div>
           {% endif %}
           <form method="post" action="/admin/signups/{{ s.id }}/code" style="display:flex;gap:6px;margin:6px 0 0">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="text" name="code" placeholder="Kapso code" maxlength="12" style="width:8em" required>
-            <button class="btn small" type="submit">{{ "New code" if s.code else "Save code" }}</button>
+            <input type="text" name="code" placeholder="Paste Open WhatsApp link" maxlength="600" style="width:14em" required>
+            <button class="btn small" type="submit">{{ "New link" if s.code else "Save link" }}</button>
           </form>
           <form method="post" action="/admin/signups/{{ s.id }}/activated" style="display:inline">
             <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small" type="submit">Mark activated</button>
@@ -71,13 +71,6 @@
         var w = Math.min(760, Math.round(screen.availWidth / 2));
         var win = window.open(a.href, "kapso", "popup,width=" + w + ",height=" + screen.availHeight + ",left=" + (screen.availWidth - w) + ",top=0");
         if (win) { e.preventDefault(); win.focus(); }
-      });
-    });
-    document.querySelectorAll("[data-copy]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var done = function () { var t = b.textContent; b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = t; }, 1500); };
-        if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy).then(done, function () { prompt("Copy this number:", b.dataset.copy); });
-        else prompt("Copy this number:", b.dataset.copy);
       });
     });
   })();

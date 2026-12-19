@@ -65,13 +65,13 @@ def test_an_admin_saves_the_code_and_gets_a_ready_message(web, session, monkeypa
     signed_in(web, session)
     page = web.get("/admin/signups")
     assert "Musa Kato" in page.text and "Waiting (1)" in page.text
-    assert 'data-copy="+256701222333"' in page.text and get_settings().kapso_sandbox_url in page.text
+    assert get_settings().kapso_sandbox_url in page.text
     signup = session.execute(select(Signup)).scalar_one()
     page = web.post(f"/admin/signups/{signup.id}/code", data={"csrf": csrf(page.text), "code": "ab12cd"})
-    assert signup.status == SignupStatus.CODE_SENT and signup.code == "AB12CD"
+    assert signup.status == SignupStatus.CODE_SENT and signup.code == "ab12cd"  # case kept: Kapso's is case-sensitive
     link = unquote(page.text.split('href="https://wa.me/256701222333?text=')[1].split('"')[0])
     assert "*Menions services*" in link and "+56 9 2040 3095" in link
-    assert "https://wa.me/56920403095?text=AB12CD" in link and "apply as a rider" in link
+    assert "https://wa.me/56920403095?text=ab12cd" in link and "apply as a rider" in link
     assert session.execute(select(AdminEvent).where(AdminEvent.kind == "signup_code")).scalar_one()
 
 
@@ -95,3 +95,18 @@ def test_a_pasted_secret_with_a_trailing_newline_still_matches(web, session, mon
     monkeypatch.setattr(get_settings(), "signup_secret", SECRET + "\n")
     monkeypatch.setattr("app.signups.deliver", lambda s, items, now: None)
     assert _post(web, SHOP).json() == {"status": "ok"}
+
+
+def test_kapsos_open_whatsapp_link_is_accepted_in_place_of_a_code(monkeypatch):
+    from app.signups import activation_text
+
+    monkeypatch.setattr(get_settings(), "whatsapp_display_number", "56920403095")
+    bot = "56920403095"
+    assert activation_text(f"https://wa.me/{bot}?text=Activate%20Kx9pQ2") == "Activate Kx9pQ2"
+    assert activation_text(f"https://api.whatsapp.com/send?phone={bot}&text=Kx9pQ2") == "Kx9pQ2"
+    assert activation_text(f"  wa.me/{bot}?text=Kx9pQ2 ") == "Kx9pQ2"
+    assert activation_text("Kx9pQ2") == "Kx9pQ2"
+    assert activation_text("https://wa.me/256700000000?text=Kx9pQ2") is None  # not our number
+    assert activation_text(f"https://wa.me/{bot}") is None  # nothing to send
+    assert activation_text("https://evil.example/56920403095?text=x") is None
+    assert activation_text("not a code!") is None

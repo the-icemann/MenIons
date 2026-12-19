@@ -27,16 +27,19 @@ Until Meta verifies Menions Hub, the bot answers on Kapso's shared test number,
 ## Website sign-ups (the usual way in)
 
 People fill in *Get started* on menions.com. Each sign-up appears on the dashboard under **Sign-ups**
-and the admin phones get a WhatsApp alert. For each one: add their number in Kapso (WhatsApp → Sandbox →
-Add Test Number), type the code on the dashboard, tap **Send them the code** and send the ready-made
-message from your WhatsApp. It asks them to save the number as *Menions services* and has a one-tap
-link that sends the code. When they write to the bot, the sign-up is marked activated.
+and the admin phones get a WhatsApp alert. For each one: tap **Open Kapso sandbox**, then **Add session** on
+Sandbox WhatsApp; right-click **Open WhatsApp** → *Copy link address* and paste it into the sign-up;
+tap **Send them the code** and send the ready-made message from your WhatsApp. It asks them to save
+the number as *Menions services* and has the one-tap link. One new session per person: the first
+phone to send its message is the one activated, within 15 minutes. When they write to the bot, the sign-up is marked activated.
 
 ## Every new merchant and rider (about 2 minutes)
 
-1. Kapso → Menions Hub → **WhatsApp → Sandbox → Add Test Number**. Enter their number and click Create.
-2. Give them the **6-character code**. They send it to **+56 9 2040 3095** within **15 minutes**
-   (or tap *Open WhatsApp* on the link Kapso shows). They get a confirmation.
+1. Kapso → Menions Hub → **Phone numbers → Sandbox WhatsApp → Add session**. A "Test number"
+   session appears, *Pending activation*, with a QR code and **Open WhatsApp**.
+2. Get that message to them: paste the Open WhatsApp link on the Sign-ups page and send it, or let them
+   scan the QR if they're with you. They send it to **+56 9 2040 3095** within **15 minutes** and get
+   a confirmation; the session then shows their number as *Active*.
 3. They save the number as **Menions services**.
 4. They send `hi`:
    - a **merchant** registers the shop and chooses a plan;
