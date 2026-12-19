@@ -21,7 +21,7 @@ the customer of an open order, or anyone else.
 | Pending merchant | Pay for the plan: a PIN prompt on their phone (`PAYMENTS_PROVIDER=pawapay`), or Mobile Money sent by hand with a reference and *I've paid*. See [Plan payments and EFRIS](#plan-payments-and-efris) |
 | Merchant | Menu (opens by itself once paid): book a delivery, my orders, cancel an order, my plan, buy or renew, tax details (optional TIN), help. The customer is picked from recent customers, shared as a contact card (📎 → Contact), or typed |
 | Customer | Shares the delivery location (that makes the order READY), adds directions, asks for status. Gets the 4-digit drop code and an arrival estimate (`app/eta.py`: straight-line distance, a road factor and boda speeds; a range, not live traffic) |
-| Rider | Accepts the privacy notice once; taps *I'm at the office* to start their shift (GPS check-in link, *Not working* to undo) or *I can't come*; confirms the bike they take and hands it back with photos and battery level; accepts job offers (first tap wins), sends a pickup photo, then a delivery photo and the customer's code; or reports a failed delivery |
+| Rider | Accepts the privacy notice once; taps *I'm at the office* to start their shift (GPS check-in link, *Not working* to undo) or *I can't come*; confirms the bike they take and hands it back with photos and battery level; accepts job offers (first tap wins), sends a pickup photo, then a delivery photo and the customer's code; taps *I've arrived* at the customer's (GPS); or reports a failed delivery (after arriving) and taps *Parcel at office* once it's back |
 | Admin (`ADMIN_PHONES`) | Commands starting with `/`: approve hand payments, record EFRIS FDNs (`/fdn`, `/fiscal`), refunds, `/reconcile`, approve rider applications, bikes, the roster, `/shifts`, add riders (with permit, NIN and plate), assign, reschedule, cancel, unlock, suspend, data requests (`/mydata`, `/forget`). Send `/help` |
 
 **We only deliver.** The bots never ask about, collect or pass on money for the goods: payment
@@ -221,6 +221,27 @@ Ask Spiro for: fleet dashboard access; a time-fence putting the bikes to sleep o
 swaps charged only to the company wallet; their 24-hour number for a stolen bike (`SPIRO_EMERGENCY_PHONE`);
 and whether fleet owners get an API or webhooks. With an API, `/locate` and `/lock` commands and automatic
 swap logging can be added behind a small connector, the way pawaPay plugs in.
+
+## Failed deliveries: arrival, the way back, the review
+
+`app/parcels.py`, migration 0016. So a dispute can be settled from the record.
+
+- **Arrival.** Out for delivery, the rider's job card has *I've arrived*: a one-time GPS link (the
+  shift check-in page) read against the customer's pin. The office sees it on the dashboard only
+  (overview, "Riders arrived today"; no WhatsApp). More than 150 m off (plus the phone's own GPS
+  error, up to 500 m) is flagged "Rider far from the customer". *Couldn't deliver* needs an arrival
+  check-in made since the rider last collected the parcel (`orders.arrival`); a far one is allowed
+  but flagged. When the rider can't check in at all (no GPS, dead phone): `/notdelivered MNI-0001 [reason]`.
+- **The way back** (`orders.parcel_return`): with the rider → the rider taps *Parcel at office*
+  (GPS against `OFFICE_LOCATION`) → the office presses *Received* on the order page → *Re-deliver*
+  (riders collect it at the office), *Shop collects it here* or *We take it back* (the shop is told
+  on WhatsApp) → *Back with the shop*. Still with the rider 2 hours after failing: a dashboard alert,
+  hourly in working hours, and the rider is reminded once. Approvals lists every failed delivery
+  not yet reviewed or not yet back with the shop.
+- **The review** (`orders.failure_review`), once per failure: *Approve: give the drop back* (it goes
+  back to the plan it came from, if that plan is still running) or *Keep the drop used* with a reason.
+  The shop is told either way. A re-delivery uses a drop only if the order no longer holds one, so it
+  is free when the drop was kept, and refused if the shop has no drop left.
 
 ## Shop review
 

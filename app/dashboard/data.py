@@ -30,6 +30,7 @@ from app.models import (
     Order,
     OrderEvent,
     OrderStatus,
+    ParcelReturn,
     PlanRequest,
     PlanRequestStatus,
     Receipt,
@@ -145,6 +146,11 @@ class Overview:
     open_orders: int
     delivered_today: int
     alerts: list[AdminAlert] = field(default_factory=list)
+    arrivals: list[AdminAlert] = field(default_factory=list)  # today's routine ones (ROUTINE_ALERTS)
+
+
+# Routine news (a rider arrived where expected): shown apart, so it never crowds out alerts.
+ROUTINE_ALERTS = ("rider_arrived", "parcel_back")
 
 
 @dataclass
@@ -162,6 +168,20 @@ def area_reviews(session: Session) -> list[AreaReview]:
         .order_by(Order.updated_at, Order.id)
     ).all()  # fmt: skip
     return [AreaReview(o, m, service_area.check(o.drop_lat, o.drop_lng)) for o, m in rows if o.drop_lat is not None]
+
+
+def failed_parcels(session: Session) -> list[tuple[Order, Merchant]]:
+    """Failed deliveries the office still has to deal with: not reviewed yet, or the parcel not
+    yet back with the shop (nor sent out again). Oldest first."""
+    done = (ParcelReturn.BACK_WITH_SHOP, ParcelReturn.REDELIVERY)
+    return list(
+        session.execute(
+            select(Order, Merchant).join(Merchant, Merchant.id == Order.merchant_id)
+            .where(Order.status == OrderStatus.FAILED,
+                   or_(Order.failure_review.is_(None), Order.parcel_return.is_(None), Order.parcel_return.not_in(done)))
+            .order_by(Order.updated_at, Order.id)
+        ).all()
+    )  # fmt: skip
 
 
 def payments_to_confirm(session: Session) -> list[tuple[PlanRequest, Merchant]]:
@@ -218,7 +238,18 @@ def overview(session: Session, now: datetime) -> Overview:
         ),
         alerts=list(
             session.execute(
-                select(AdminAlert).where(~AdminAlert.data.has_key("purged")).order_by(AdminAlert.id.desc()).limit(40)
+                select(AdminAlert)
+                .where(~AdminAlert.data.has_key("purged"), AdminAlert.kind.not_in(ROUTINE_ALERTS))
+                .order_by(AdminAlert.id.desc())
+                .limit(40)
+            ).scalars()
+        ),
+        arrivals=list(
+            session.execute(
+                select(AdminAlert)
+                .where(AdminAlert.kind.in_(ROUTINE_ALERTS), AdminAlert.at >= day_start)
+                .order_by(AdminAlert.id.desc())
+                .limit(50)
             ).scalars()
         ),
     )
@@ -609,6 +640,31 @@ def order_detail(session: Session, order: Order) -> OrderDetail:
             details.append(f"try {d.get('attempt', '?')}")
         elif e.kind == "drop_code_reset":
             what = "Delivery code unlocked"
+        elif e.kind == "arrived":
+            what = "Checked in at the customer's (GPS)"
+            metres = d.get("distance_m")
+            details.append("no pin to compare" if metres is None else f"{metres} m from the pin")
+            if d.get("far"):
+                details.append("too far")
+        elif e.kind == "parcel_return":
+            what = {
+                ParcelReturn.DROPPED_OFF: "Rider says the parcel is at the office (GPS)",
+                ParcelReturn.RECEIVED: "Parcel received at the office",
+                ParcelReturn.SHOP_COLLECTS: "Shop told to collect it at the office",
+                ParcelReturn.WE_RETURN: "Shop told we're bringing it back",
+                ParcelReturn.BACK_WITH_SHOP: "Parcel back with the shop",
+            }.get(d.get("step"), "Parcel moved on")
+            if d.get("distance_m") is not None:
+                details.append(f"{d['distance_m']} m from the office" + (", too far" if d.get("far") else ""))
+        elif e.kind == "failure_review":
+            if d.get("decision") == "drop_returned" and d.get("drop_returned"):
+                what = "Failure reviewed: drop given back"
+            elif d.get("decision") == "drop_returned":
+                what = "Failure reviewed: drop not given back (its plan had ended)"
+            else:
+                what = "Failure reviewed: drop kept used"
+            if d.get("note"):
+                details.append(str(d["note"]))
         elif e.to_status == OrderStatus.READY and e.from_status != OrderStatus.BOOKED:
             what = "Given back by the rider" if e.actor == "rider" else "Put back in the queue"
         else:
@@ -627,14 +683,21 @@ def order_detail(session: Session, order: Order) -> OrderDetail:
             details.append(f"taken from {rider_name(d['from_rider_id'])}")
         if d.get("collect_from"):
             details.append(f"parcel with {place(d['collect_from'])}")
-        if d.get("drop_returned"):
+        if d.get("drop_returned") and e.kind == "transition":
             details.append("drop returned to the shop's plan")
+        if d.get("drop_used_again"):
+            details.append("used one of the shop's drops")
+        if d.get("by_office"):
+            details.append("marked by the office")
         log.append(LogLine(e.at, what, who, ", ".join(details)))
     for alert in session.execute(
-        select(AdminAlert).where(AdminAlert.order_id == order.id, AdminAlert.kind == "job_stuck")
+        select(AdminAlert).where(AdminAlert.order_id == order.id, AdminAlert.kind.in_(("job_stuck", "parcel_not_back")))
     ).scalars():
         minutes = (alert.data or {}).get("minutes")
-        log.append(LogLine(alert.at, "Not moving: the office was told", "system", f"{minutes} min" if minutes else ""))
+        what = "Not moving: the office was told"
+        if alert.kind == "parcel_not_back":
+            what = "Failed parcel not back at the office yet"
+        log.append(LogLine(alert.at, what, "system", f"{minutes} min" if minutes else ""))
     log.sort(key=lambda line: line.at)
 
     photos = session.execute(select(Media).where(Media.order_id == order.id).order_by(Media.at, Media.id)).scalars()

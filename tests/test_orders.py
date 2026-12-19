@@ -7,6 +7,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app import orders, plans
+from app.clock import utcnow
 from app.models import (
     Actor,
     AdminAlert,
@@ -20,7 +21,7 @@ from app.models import (
     Rider,
 )
 from app.orders import DropCodeRejected, InvalidTransition, TransitionConditionFailed, transition
-from tests.conftest import T0, add_photo, advance, book, make_merchant, make_rider, phone
+from tests.conftest import T0, add_photo, advance, arrive, book, make_merchant, make_rider, phone
 
 S = OrderStatus
 
@@ -123,7 +124,7 @@ def test_the_table_is_exactly_this(session):
         ("READY", "ASSIGNED"): {"rider", "admin"},
         ("ASSIGNED", "PICKED_UP"): {"rider"},
         ("PICKED_UP", "DELIVERED"): {"rider"},
-        ("PICKED_UP", "FAILED"): {"rider"},
+        ("PICKED_UP", "FAILED"): {"rider", "admin"},
         ("FAILED", "READY"): {"admin"},
         ("BOOKED", "CANCELLED"): {"merchant", "admin", "system"},
         ("READY", "CANCELLED"): {"merchant", "admin"},
@@ -169,6 +170,8 @@ def test_conditions_are_enforced(session):
     expect_refusal("not_assigned_rider", session, order, S.PICKED_UP, "rider", other.id)
     transition(session, order, S.PICKED_UP, "rider", rider.id)
 
+    expect_refusal("arrival_missing", session, order, S.FAILED, "rider", rider.id, {"reason": "unreachable"})
+    arrive(session, order, rider, at=utcnow())  # the pickup above was "now"
     expect_refusal("fail_reason_missing", session, order, S.FAILED, "rider", rider.id, {"reason": "bored"})
     expect_refusal("fail_reason_missing", session, order, S.FAILED, "rider", rider.id)
     expect_refusal("delivery_photo_missing", session, order, S.DELIVERED, "rider", rider.id, {"drop_code": order.drop_code})

@@ -133,6 +133,8 @@
   .alert { display: flex; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn);
            border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); min-width: 0; }
   .alert.bad { border-left-color: var(--bad); }
+  .alert.ok { border-left-color: var(--accent); }
+  .alert.ok .dot { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
   .alert .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); margin-top: 7px; flex: none;
                 box-shadow: 0 0 0 4px var(--warn-soft); }
   .alert.bad .dot { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-soft); }

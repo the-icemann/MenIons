@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import shifts
+from app import parcels, shifts
 from app.bots.common import local_phone
 from app.clock import utcnow
 from app.config import get_settings
@@ -95,6 +95,11 @@ def check_in_submit(token: str, position: Position, session: Session = Depends(g
         # Only a known code reaches the browser, never an exception's text.
         code = next((c for c in REFUSAL_CODES if exc.args and exc.args[0] == c), "refused")
         return JSONResponse({"ok": False, "error": code}, status_code=409, headers=NO_STORE)
+    if ci.purpose in ("arrival", "parcel_return"):
+        parcels.record(session, ci, rider, now)
+        session.commit()
+        deliver(session, take_outbox(session), now)
+        return JSONResponse({"ok": True}, headers=NO_STORE)
     if ci.at_office is False:
         _not_at_office(session, ci, rider, now)
         session.commit()

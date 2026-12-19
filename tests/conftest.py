@@ -42,7 +42,7 @@ os.environ.update(
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from app import orders, plans  # noqa: E402
-from app.models import Media, Merchant, MerchantStatus, Order, OrderStatus, Rider  # noqa: E402
+from app.models import CheckIn, Media, Merchant, MerchantStatus, Order, OrderStatus, Rider  # noqa: E402
 
 # Tuesday 10 Nov 2026, 12:00 in Kampala.
 T0 = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
@@ -142,6 +142,20 @@ def add_photo(session, order, kind) -> None:
     session.flush()
 
 
+def arrive(session, order, rider, *, at=T0, metres_off=0.0) -> CheckIn:
+    """The rider's GPS check-in at the customer's place, done (about `metres_off` north of the pin)."""
+    lat = (order.drop_lat or 0.3476) + metres_off / 111_320
+    ci = CheckIn(rider_id=rider.id, order_id=order.id, purpose="arrival", token=f"t-{next(_tokens)}",
+                 requested_at=at, expires_at=at, done_at=at, lat=lat, lng=order.drop_lng or 32.5825, accuracy_m=10,
+                 distance_m=round(metres_off))  # fmt: skip
+    session.add(ci)
+    session.flush()
+    return ci
+
+
+_tokens = itertools.count(1)
+
+
 def advance(session, order, rider, to: str, *, at=T0) -> Order:
     """Walk an order forward along the happy path until it reaches `to`."""
     S = OrderStatus
@@ -157,6 +171,7 @@ def advance(session, order, rider, to: str, *, at=T0) -> Order:
         add_photo(session, order, "delivery")
         orders.transition(session, order, S.DELIVERED, "rider", rider.id, {"drop_code": order.drop_code}, at=at)
     if order.status == S.PICKED_UP and to == S.FAILED:
+        arrive(session, order, rider, at=at)
         orders.transition(session, order, S.FAILED, "rider", rider.id, {"reason": "unreachable"}, at=at)
     assert order.status == to
     return order

@@ -22,6 +22,63 @@
                        "review": "Waiting for the office to decide."}[o.area_check] }}</div>
 {% endif %}
 
+{% if o.status in ("PICKED_UP", "FAILED") %}
+<div class="panel" style="margin-bottom: 16px{% if o.status == 'FAILED' %}; border-color: var(--bad){% endif %}">
+  <h2 style="margin-top:0">{{ "Failed delivery" if o.status == "FAILED" else "Out for delivery" }}</h2>
+  <p>
+  {% if arrival %}
+    {% set far = arrival.distance_m is not none and arrival.distance_m > radius + ([arrival.accuracy_m or 0, 500] | min) %}
+    Rider checked in at the customer's at <b>{{ arrival.done_at | when }}</b>,
+    {% if arrival.distance_m is none %}with no pin to compare{% else %}<b{% if far %} style="color: var(--bad)"{% endif %}>{{ arrival.distance_m }} m</b> from the customer's pin{% endif %}{% if arrival.accuracy_m is not none %} (GPS accurate to about {{ arrival.accuracy_m | round | int }} m){% endif %}.
+    <a href="https://www.google.com/maps?q={{ arrival.lat }},{{ arrival.lng }}" target="_blank" rel="noopener">Where they checked in</a>.
+    {% if far %}<br><b style="color: var(--bad)">Too far to have been there.</b>{% endif %}
+  {% elif o.status == "FAILED" %}
+    No arrival check-in: the office marked it not delivered.
+  {% else %}
+    The rider hasn't checked in at the customer's yet.
+  {% endif %}
+  </p>
+
+  {% if o.status == "FAILED" %}
+  <h3>Review</h3>
+  {% if o.failure_review %}
+    <p>{{ {"drop_returned": "Reviewed: the drop was given back to the shop.", "drop_kept": "Reviewed: the drop stays used."}[o.failure_review] }}</p>
+  {% else %}
+    <p class="small muted">Check the arrival, the reason in the log below and the photos. Giving the drop back returns it to the plan it came from (if that plan is still running); a re-delivery then uses a drop. Keeping it used: the shop is told your reason, and a re-delivery is free.</p>
+    <div class="two">
+      <form method="post" action="/admin/orders/{{ o.id }}/review/give_back">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn primary" type="submit">Approve: give the drop back</button>
+      </form>
+      <form method="post" action="/admin/orders/{{ o.id }}/review/keep">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="small muted" for="note">Reason (the shop is told it)</label>
+        <input type="text" id="note" name="note" required maxlength="300" placeholder="e.g. the rider was never near the customer">
+        <button class="btn danger" type="submit" style="margin-top:8px">Keep the drop used</button>
+      </form>
+    </div>
+  {% endif %}
+
+  <h3>The parcel</h3>
+  <p><b>{{ step_labels.get(o.parcel_return, "-") }}</b></p>
+  {% if next_steps %}
+  <div class="two" style="flex-wrap: wrap">
+    {% for step, label, cls in [("received", "Received at the office", "primary"), ("redeliver", "Re-deliver", "primary"),
+                                ("shop_collects", "Shop collects it here", ""), ("we_return", "We take it back to the shop", ""),
+                                ("back_with_shop", "Back with the shop", "primary")] if step in next_steps %}
+    <form method="post" action="/admin/orders/{{ o.id }}/parcel/{{ step }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn {{ cls }}" type="submit">{{ label }}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% if "received" in next_steps %}<p class="small muted">Only once someone at the office has the parcel in hand.</p>{% endif %}
+  {% if "redeliver" in next_steps %}<p class="small muted">Re-deliver: riders are offered it and collect it at the office. It uses a drop only if the drop was given back.</p>{% endif %}
+  {% endif %}
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="two">
   <div class="panel">
     <dl class="facts">
