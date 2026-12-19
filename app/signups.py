@@ -114,8 +114,9 @@ def open_count(session: Session) -> int:
 
 
 def _authorised(request: Request) -> bool:
-    secret = get_settings().signup_secret
-    given = request.headers.get("x-signup-secret", "")
+    # Pasted secrets often carry a trailing newline or space: ignore that on both sides.
+    secret = get_settings().signup_secret.strip()
+    given = request.headers.get("x-signup-secret", "").strip()
     return bool(secret) and hmac.compare_digest(given.encode(), secret.encode())
 
 

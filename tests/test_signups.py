@@ -87,3 +87,10 @@ def test_writing_to_the_bot_activates_the_sign_up_and_the_welcome_asks_to_save_t
 def test_no_save_note_off_the_sandbox(session):
     out = say(session, "+256772555999", "hi")
     assert "Menions services" not in body(out, "+256772555999")
+
+
+def test_a_pasted_secret_with_a_trailing_newline_still_matches(web, session, monkeypatch):  # noqa: F811
+    _sandbox(monkeypatch)
+    monkeypatch.setattr(get_settings(), "signup_secret", SECRET + "\n")
+    monkeypatch.setattr("app.signups.deliver", lambda s, items, now: None)
+    assert _post(web, SHOP).json() == {"status": "ok"}
