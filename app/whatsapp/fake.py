@@ -18,6 +18,7 @@ class SentMessage:
 class FakeProvider:
     sent: list[SentMessage] = field(default_factory=list)
     media: dict[str, bytes] = field(default_factory=dict)
+    media_urls: list[str] = field(default_factory=list)  # Kapso download links it was given
 
     def _record(self, method: str, phone: str, **payload: Any) -> str:
         to_wa_id(phone)
@@ -53,5 +54,7 @@ class FakeProvider:
             "send_template", phone, template_name=template_name, language=language, components=components
         )
 
-    def download_media(self, media_id: str) -> bytes:
+    def download_media(self, media_id: str, url: str | None = None) -> bytes:
+        if url:
+            self.media_urls.append(url)
         return self.media[media_id]

@@ -32,9 +32,10 @@ from sqlalchemy.orm import Session
 from app import billing, jobs, parcels, payments, privacy, renewals, shifts
 from app.bots.effects import notify_admins
 from app.clock import KAMPALA, kampala_date, utcnow
+from app.config import get_settings
 from app.db import get_sessionmaker
-from app.messaging import deliver, discard_outbox, take_outbox
-from app.models import JobRun
+from app.messaging import deliver, discard_outbox, media_on_volume, take_outbox
+from app.models import AdminAlert, JobRun
 
 log = logging.getLogger("app.worker")
 TICK_SECONDS = 30
@@ -57,6 +58,16 @@ def _mark_ran(session: Session, name: str, now: datetime) -> None:
 
 def daily_check(session: Session, now: datetime) -> None:
     notify_admins(session, billing.daily_summary(session, now))
+    warn_if_photos_not_kept(session, now)
+
+
+def warn_if_photos_not_kept(session: Session, now: datetime) -> None:
+    """In production, photos must be on a volume: the container's own disk is replaced by every
+    deploy, and with it every photo saved so far."""
+    settings = get_settings()
+    if settings.env == "production" and not media_on_volume():
+        session.add(AdminAlert(kind="media_not_persistent", at=now, data={"media_dir": settings.media_dir}))
+        log.error("MEDIA_DIR %s is not on a volume: photos are lost on every deploy", settings.media_dir)
 
 
 def daily_cleanup(session: Session, now: datetime) -> None:
@@ -118,6 +129,9 @@ def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     log.info("worker started")
+    with get_sessionmaker()() as session:
+        warn_if_photos_not_kept(session, utcnow())
+        session.commit()
     while not stop.is_set():
         with get_sessionmaker()() as session:
             try:

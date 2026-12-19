@@ -128,6 +128,10 @@ def _card(a: AdminAlert) -> Card:
         return card("warn", "Failed parcel not back",
                     f"Still with {d.get('rider') or 'the rider'} {d.get('minutes', '?')} minutes after it failed.",
                     order)  # fmt: skip
+    if kind == "media_not_persistent":
+        return card("bad", "Photos are not being kept",
+                    f"The photo folder ({d.get('media_dir') or '?'}) is not on a Railway volume, so every deploy "
+                    "deletes all photos. Attach a volume at /data and set MEDIA_DIR=/data/media.")  # fmt: skip
     if kind == "efris_overdue":
         return card("warn", "URA e-receipt overdue", "Issue it on URA's portal, then send /fdn.",
                     str(d.get("reference") or ""))  # fmt: skip

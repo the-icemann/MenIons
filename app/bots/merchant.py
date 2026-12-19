@@ -181,7 +181,7 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         photos = list(ctx(conversation).get("photos") or [])
         if isinstance(event, MediaReceived) and event.kind == "image":
             digits = phone.lstrip("+")
-            path = save_media(event.media_id, f"shop-{digits}-sample-{event.provider_message_id or len(photos)}"[:120])
+            path = save_media(event.media_id, f"shop-{digits}-sample-{event.provider_message_id or len(photos)}"[:120], event.media_url)
             photos.append(path)
             go(conversation, "onb:samples", photos=photos)
             if len(photos) < merchants.MAX_SAMPLE_PHOTOS:

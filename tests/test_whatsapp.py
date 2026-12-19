@@ -177,10 +177,53 @@ def test_download_media_looks_up_the_url_then_fetches_it():
 
     assert cloud(handler).download_media("MEDIA1") == b"\xff\xd8jpeg"
     assert [str(r.url) for r in seen] == [
-        "https://api.kapso.ai/meta/whatsapp/v24.0/MEDIA1",
+        "https://api.kapso.ai/meta/whatsapp/v24.0/MEDIA1?phone_number_id=106540352242922",  # Kapso needs it
         "https://media.example.test/file/abc",
     ]
-    assert all(r.headers["x-api-key"] == "kapso-key" for r in seen)
+    assert seen[0].headers["x-api-key"] == "kapso-key"
+    assert "x-api-key" not in seen[1].headers  # our key never goes to another host
+
+
+def test_download_media_from_a_meta_link_keeps_the_key():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.path.endswith("/MEDIA1"):
+            return httpx.Response(200, json={"url": "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1"})
+        return httpx.Response(200, content=b"jpeg")
+
+    assert cloud(handler).download_media("MEDIA1") == b"jpeg"
+    assert seen[1].headers["x-api-key"] == "kapso-key"
+
+
+def test_download_media_uses_kapsos_link_first_and_falls_back_to_the_lookup():
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        if request.url.host == "api.kapso.ai" and request.url.path.startswith("/media/"):
+            return httpx.Response(200, content=b"from-link")
+        return httpx.Response(200, content=b"x")
+
+    assert cloud(handler).download_media("M1", "https://api.kapso.ai/media/abc") == b"from-link"
+    assert seen == ["https://api.kapso.ai/media/abc"]
+
+    seen.clear()
+
+    def broken_link(request):
+        seen.append(str(request.url))
+        if request.url.path.startswith("/media/"):
+            return httpx.Response(404, json={"error": {"message": "gone"}})
+        if request.url.path.endswith("/M1"):
+            return httpx.Response(200, json={"url": "https://api.kapso.ai/files/m1"})
+        return httpx.Response(200, content=b"from-lookup")
+
+    assert cloud(broken_link).download_media("M1", "https://api.kapso.ai/media/abc") == b"from-lookup"
+    # A link anywhere but Kapso is ignored: the key isn't sent to it.
+    seen.clear()
+    assert cloud(broken_link).download_media("M1", "https://evil.example/media/abc") == b"from-lookup"
+    assert not any("evil.example" in u for u in seen)
 
 
 # --- Provider is chosen by settings only ----------------------------------------------------

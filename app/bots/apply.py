@@ -163,7 +163,7 @@ def handle(session: Session, event: InboundEvent, conversation: Conversation) ->
             out.text(phone, f"Please send a *photo* of your {riders.PHOTO_KINDS[kind].lower()} (📎 → Camera).")
             return
         digits = phone.lstrip("+")
-        path = save_media(event.media_id, f"apply-{digits}-{kind}-{event.provider_message_id or ''}"[:120])
+        path = save_media(event.media_id, f"apply-{digits}-{kind}-{event.provider_message_id or ''}"[:120], event.media_url)
         go(conversation, next_step, photos={**c.get("photos", {}), kind: path})
         if next_step == "app:confirm":
             out.buttons(phone, _summary(ctx(conversation)), [("app:submit", "Submit"), ("app:restart", "Start again")])
