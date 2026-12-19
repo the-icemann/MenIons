@@ -1,12 +1,15 @@
 """Reviewing a new shop. A shop signs up on WhatsApp (details, pickup pin, photos of what it
 sells) and pays for a plan. The plan is held (merchant.held_request_id) until an admin looks at
-the shop: approving starts the plan from that moment; turning it down refunds the payment."""
+the shop: approving starts the plan from that moment; turning it down refunds the payment.
+
+A new shop can take the free trial instead of paying (merchant.trial_at, plans.TRIAL): it waits
+for the same review, approving starts the 5 free drops, and turning it down refunds nothing."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app import billing, plans
@@ -22,14 +25,22 @@ class ReviewError(Exception):
     pass
 
 
+def waiting_for_review():
+    """The WHERE clause for shops waiting for an admin: they paid, or took the free trial."""
+    return (Merchant.status == MerchantStatus.PENDING) & or_(
+        Merchant.held_request_id.is_not(None), Merchant.trial_at.is_not(None)
+    )
+
+
 def awaiting_review(session: Session) -> list[Merchant]:
-    """Shops that paid and are waiting for an admin, oldest first."""
-    return list(
-        session.execute(
-            select(Merchant)
-            .where(Merchant.status == MerchantStatus.PENDING, Merchant.held_request_id.is_not(None))
-            .order_by(Merchant.id)
-        ).scalars()
+    """Shops that paid (or took the free trial) and are waiting for an admin, oldest first."""
+    return list(session.execute(select(Merchant).where(waiting_for_review()).order_by(Merchant.id)).scalars())
+
+
+def on_trial_review(merchant: Merchant) -> bool:
+    """Waiting for review on the free trial, with nothing paid."""
+    return (
+        merchant.status == MerchantStatus.PENDING and merchant.trial_at is not None and merchant.held_request_id is None
     )
 
 
@@ -39,20 +50,24 @@ def _lock(session: Session, merchant: Merchant) -> Merchant:
     ).scalar_one()
 
 
-def _held(session: Session, merchant: Merchant) -> PlanRequest:
+def _held(session: Session, merchant: Merchant) -> PlanRequest | None:
+    """The plan the shop paid for, or None for a shop on the free trial."""
+    if on_trial_review(merchant):
+        return None
     if merchant.status != MerchantStatus.PENDING or merchant.held_request_id is None:
         raise ReviewError(f"{merchant.shop_name} is not waiting for review (status {merchant.status.lower()})")
     return session.get(PlanRequest, merchant.held_request_id)
 
 
 def approve(session: Session, merchant: Merchant, admin: str, at: datetime) -> plans.PlanStart:
-    """The shop passed review: it becomes ACTIVE and the plan it paid for starts now."""
+    """The shop passed review: it becomes ACTIVE and the plan it paid for (or its free trial)
+    starts now."""
     merchant = _lock(session, merchant)
     request = _held(session, merchant)
     merchant.status = MerchantStatus.ACTIVE
     merchant.held_request_id = None
     merchant.reviewed_at, merchant.reviewed_by, merchant.review_note = at, admin, None
-    start = plans.start_or_queue(merchant, request, at)
+    start = plans.start_trial(merchant, at) if request is None else plans.start_or_queue(merchant, request, at)
     session.flush()
 
     from app.bots import merchant as merchant_bot
@@ -61,17 +76,20 @@ def approve(session: Session, merchant: Merchant, admin: str, at: datetime) -> p
     if conversation is None:
         conversation = Conversation(phone=merchant.phone, role="merchant", context={})
         session.add(conversation)
-    merchant_bot.show_menu(
+    menu = merchant_bot.show_menu(
         session, conversation, merchant,
         f"🎉 {merchant.shop_name} is approved. Welcome to Menions! {plans.start_message(start)}", now=at,
-    ).use_template(templates.SHOP_APPROVED, merchant.shop_name, start.plan.name)  # fmt: skip
+    )  # fmt: skip
+    if request is not None:  # the template says "the plan you paid for": not for the free trial
+        menu.use_template(templates.SHOP_APPROVED, merchant.shop_name, start.plan.name)
     notify_admins(session, f"✅ {merchant.shop_name} approved by {admin}: now on {start.plan.name}.")
     return start
 
 
-def reject(session: Session, merchant: Merchant, admin: str, reason: str, at: datetime) -> Refund:
+def reject(session: Session, merchant: Merchant, admin: str, reason: str, at: datetime) -> Refund | None:
     """The shop is turned down: it is told why and its payment is sent back. A payment made
-    by hand (not through pawaPay) must already have been sent back by hand: this records it."""
+    by hand (not through pawaPay) must already have been sent back by hand: this records it.
+    A shop on the free trial paid nothing: no refund (returns None)."""
     reason = " ".join((reason or "").split())
     if not reason:
         raise ReviewError("give a reason: the shop is told it")
@@ -81,16 +99,17 @@ def reject(session: Session, merchant: Merchant, admin: str, reason: str, at: da
     merchant.held_request_id = None
     merchant.reviewed_at, merchant.reviewed_by, merchant.review_note = at, admin, reason[:300]
     session.flush()
-    box(session).text(
-        merchant.phone,
-        f"Sorry, we can't take on {merchant.shop_name} right now: {merchant.review_note}\n\n"
-        "Your payment is being sent back to you.",
-    )
+    who = f"{merchant.shop_name} ({local_phone(merchant.phone)})"
+    sorry = f"Sorry, we can't take on {merchant.shop_name} right now: {merchant.review_note}"
+    if request is None:
+        box(session).text(merchant.phone, sorry)
+        notify_admins(session, f"⛔ {who} (free trial) turned down by {admin}: {merchant.review_note}")
+        return None
+    box(session).text(merchant.phone, sorry + "\n\nYour payment is being sent back to you.")
     try:
         refund = billing.request_refund(session, request, f"shop not approved: {reason}", admin, at)
     except billing.BillingError as exc:
         raise ReviewError(str(exc)) from None
-    who = f"{merchant.shop_name} ({local_phone(merchant.phone)})"
     notify_admins(session, f"⛔ {who} turned down by {admin}: {merchant.review_note}")
     return refund
 

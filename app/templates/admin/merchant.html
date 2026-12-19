@@ -6,7 +6,7 @@
 {% block content %}
 <p class="small"><a href="/admin/merchants">← Merchants</a></p>
 <h1>{{ m.shop_name }}
-  {% if d.held %}<span class="pill warn">waiting for review</span>
+  {% if d.held or trial_review %}<span class="pill warn">waiting for review{{ " · free trial" if trial_review }}</span>
   {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ m.status.lower() }}</span>{% endif %}
 </h1>
 
@@ -70,6 +70,26 @@
       <button class="btn danger" type="submit" style="margin-top:8px">Turn down and refund</button>
     </form>
     {% else %}<p class="small muted" style="margin:0">Not right? Turning a shop down refunds its payment, so only an owner can: tell one of the owners why.</p>{% endif %}
+  </div>
+</div>
+{% elif trial_review %}
+<div class="panel" style="border-color: var(--warn); margin-bottom: 16px">
+  <h2 style="margin-top:0">Review this shop (free trial)</h2>
+  <p>Took the free trial on {{ m.trial_at | when }}: nothing paid. Check the details, the pickup pin and the product photos below.
+    Approving starts its {{ trial_drops }} free drops now, for {{ trial_days }} days; turning it down tells them why (there's nothing to refund).</p>
+  <div class="two">
+    <form method="post" action="/admin/merchants/{{ m.id }}/approve">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit">Approve and start the free trial</button>
+    </form>
+    {% if owner %}
+    <form method="post" action="/admin/merchants/{{ m.id }}/reject">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="small muted" for="reason">Reason (the shop is told it)</label>
+      <input type="text" id="reason" name="reason" required maxlength="300" placeholder="e.g. the photos don't match what you sell">
+      <button class="btn danger" type="submit" style="margin-top:8px">Turn down</button>
+    </form>
+    {% else %}<p class="small muted" style="margin:0">Not right? Only an owner can turn a shop down: tell one of the owners why.</p>{% endif %}
   </div>
 </div>
 {% elif m.status == "REJECTED" %}

@@ -31,7 +31,7 @@ class Plan:
     name: str
     price_ugx: int
     drops: int
-    period: str  # "day" | "week" | "month" | "none" (the bundle: used until the drops run out)
+    period: str  # "day" | "week" | "month" | "none" (the bundle: used until the drops run out) | "trial"
 
     @property
     def expires(self) -> bool:
@@ -56,8 +56,14 @@ CATALOGUE: dict[str, Plan] = {
         Plan("monthly_silver", "Monthly Silver", 104_000, 82, "month"),  # 1,268
         Plan("monthly_gold", "Monthly Gold", 114_000, 92, "month"),  # 1,239
         Plan("bundle", "No-Expiry Bundle", 350_000, 300, "none"),  # 1,167, never expires
+        # Free, never sold: a new shop takes it instead of paying, once (start_trial).
+        Plan("trial", "Free Trial", 0, 5, "trial"),
     )
 }
+TRIAL = "trial"
+TRIAL_DAYS = 5
+# What a shop can pay for: everything but the trial.
+PAID_PLANS = tuple(key for key in CATALOGUE if key != TRIAL)
 assert tuple(CATALOGUE) == PLAN_KEYS, "plans.CATALOGUE and models.PLAN_KEYS must list the same plans"
 
 # One step above the stated volume, to steer merchants up. Change it here only.
@@ -105,6 +111,8 @@ def plan_end(plan: Plan, at: datetime) -> datetime:
         end = local + timedelta(hours=24)
     elif plan.period == "week":
         end = local + timedelta(days=7)
+    elif plan.period == "trial":
+        end = local + timedelta(days=TRIAL_DAYS)
     else:
         # One calendar month: same day and time next month, clamped to the month's last day
         # (bought 31 Jan -> ends 28 or 29 Feb).
@@ -219,6 +227,22 @@ def activate_plan(merchant: Merchant, plan_key: str, at: datetime) -> None:
     merchant.bonus_drops_left, merchant.bonus_drops_given, merchant.bonus_drops_until = 0, 0, None
 
 
+def can_take_trial(merchant: Merchant) -> bool:
+    """A new shop, not yet approved, that hasn't taken the trial or paid for a plan."""
+    return (
+        merchant.status == MerchantStatus.PENDING
+        and merchant.trial_at is None
+        and merchant.held_request_id is None
+        and merchant.plan is None
+    )
+
+
+def start_trial(merchant: Merchant, at: datetime) -> PlanStart:
+    """The shop passed review on the free trial: its 5 drops start now."""
+    activate_plan(merchant, TRIAL, at)
+    return PlanStart(get_plan(TRIAL), False, at, merchant.plan_ends, 0)
+
+
 def plan_active(merchant: Merchant, at: datetime) -> bool:
     return (
         merchant.plan is not None
@@ -287,6 +311,11 @@ def start_message(start: PlanStart) -> str:
         return (
             f"Your next *{start.plan.name}* plan ({start.plan.drops} drops) starts when the current one ends on "
             f"{when(start.starts)}, or sooner if you use up your current drops. Nothing is lost."
+        )
+    if start.plan.key == TRIAL:
+        return (
+            f"Your *free trial* has started: {start.plan.drops} free drops {until(start.ends)}. "
+            "When you're ready, choose a plan from the menu (*Buy or renew plan*)."
         )
     text = f"Your *{start.plan.name}* plan is active: {start.plan.drops} drops {until(start.ends)}."
     if start.bonus:
@@ -406,6 +435,8 @@ def _momo_reference(session: Session, merchant: Merchant) -> str:
 
 def create_plan_request(session: Session, merchant: Merchant, plan_key: str, at: datetime | None = None) -> PlanRequest:
     plan = get_plan(plan_key)
+    if plan.key not in PAID_PLANS:
+        raise PlanError(f"{plan.name} can't be bought")
     request = PlanRequest(
         merchant_id=merchant.id,
         plan=plan.key,

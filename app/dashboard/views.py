@@ -357,6 +357,8 @@ def merchant_page(request: Request, merchant_id: int, session: Session = Depends
         "plan": plans.get_plan(merchant.plan) if merchant.plan else None,
         "plan_live": plans.plan_active(merchant, now),
         "by_hand": shops.paid_by_hand(session, merchant), "csrf": signed.session.csrf_token,
+        "trial_review": shops.on_trial_review(merchant),
+        "trial_drops": plans.CATALOGUE[plans.TRIAL].drops, "trial_days": plans.TRIAL_DAYS,
         "claimed": claimed, "claimed_plan": plans.get_plan(claimed.plan) if claimed else None,
         "base": get_settings().public_base_url.rstrip("/"),
         "pickup_area": service_area.check(merchant.pickup_lat, merchant.pickup_lng)
@@ -529,6 +531,8 @@ def merchant_reject(
     activity.record(session, request, "shop_turned_down", signed.admin.email, now,
                     shop=merchant.shop_name, merchant_id=merchant.id, reason=merchant.review_note)  # fmt: skip
     _commit_and_send(session, now)
+    if refund is None:
+        return _back(f"/admin/merchants/{merchant.id}", "Turned down. It was on the free trial: nothing to refund.")
     how = "recorded as sent back by hand" if refund.method == "manual" else "sent to pawaPay"
     return _back(f"/admin/merchants/{merchant.id}", f"Turned down. Refund {how}.")
 

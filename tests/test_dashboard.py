@@ -679,7 +679,7 @@ def test_confirming_only_the_payment_leaves_a_new_shop_for_review(web, session):
     assert "Review the shop" in done.text
     session.refresh(merchant)
     assert merchant.status == MerchantStatus.PENDING and merchant.held_request_id == request.id
-    assert "Shops that paid and wait for review (1)" in web.get("/admin/approvals").text
+    assert "Shops that paid (or took the free trial) and wait for review (1)" in web.get("/admin/approvals").text
 
 
 def test_an_active_shops_renewal_starts_when_confirmed(web, session):

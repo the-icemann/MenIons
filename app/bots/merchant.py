@@ -222,8 +222,8 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         clear(conversation)  # the photos now belong to the shop
         out.text(
             phone,
-            f"✅ {merchant.shop_name} is registered. Last step: choose a delivery plan. "
-            "Once you've paid we check your shop, and your plan starts when it's approved.",
+            f"✅ {merchant.shop_name} is registered. Last step: choose a delivery plan, or try us free. "
+            "We check your shop first, and your plan (or free trial) starts when it's approved.",
         )
         show_plans(session, conversation, merchant)
         effects.notify_admins(
@@ -251,7 +251,15 @@ def _confirm_details(out, phone: str, c: dict) -> None:
 # --- Plans -----------------------------------------------------------------------------
 
 
+TRIAL_OFFER = (
+    f"🎁 *New here? Try Menions free*: {plans.CATALOGUE[plans.TRIAL].drops} free deliveries to use within "
+    f"{plans.TRIAL_DAYS} days. No payment. Or choose a paid plan below."
+)
+
+
 def show_plans(session: Session, conversation: Conversation, merchant: Merchant) -> None:
+    if plans.can_take_trial(merchant):  # its own message: the plan list is full (10 rows)
+        box(session).buttons(conversation.phone, TRIAL_OFFER, [("trial:start", "Try free")])
     recommended = plans.recommend_plan(merchant.expected_daily_drops) if merchant.expected_daily_drops else None
     period = {"day": "24 hours", "week": "7 days", "month": "1 month", "none": "never expires"}
     sections = []
@@ -308,6 +316,8 @@ def _start_note(merchant: Merchant, plan_key: str, at: datetime) -> str:
     if not plans.plan_active(merchant, at) or left <= 0:
         return "your plan starts straight away."
     current = plans.get_plan(merchant.plan)
+    if current.key == plans.TRIAL:
+        return f"it starts straight away and ends your free trial ({left} free drops left)."
     if merchant.plan == plan_key:
         if plans.never_ends(merchant.plan_ends):
             return f"it starts when you use up your current {left} drops. Nothing is lost."
@@ -381,14 +391,15 @@ def _own_deposit(session: Session, merchant: Merchant, raw_id: str) -> Deposit |
     return deposit
 
 
-def _supersede_unpaid(session: Session, merchant: Merchant, keep: PlanRequest, at: datetime) -> None:
+def _supersede_unpaid(session: Session, merchant: Merchant, keep: PlanRequest | None, at: datetime) -> None:
     """Only the newest plan choice can be paid by PIN prompt: an older one paid later would
-    replace the plan and charge twice. (A payment already under way blocks new choices.)"""
+    replace the plan and charge twice. (A payment already under way blocks new choices.)
+    keep=None (the shop took the free trial instead) supersedes them all."""
     for old in session.execute(
         select(PlanRequest).where(
             PlanRequest.merchant_id == merchant.id,
             PlanRequest.status == PlanRequestStatus.AWAITING_PAYMENT,
-            PlanRequest.id != keep.id,
+            PlanRequest.id != (keep.id if keep is not None else -1),
         )
     ).scalars():
         old.status, old.approved_by, old.approved_at = PlanRequestStatus.REJECTED, "superseded", at
@@ -412,7 +423,7 @@ def handle_plan_step(session: Session, event: InboundEvent, conversation: Conver
             show_plans(session, conversation, merchant)
             return True
         key = plans.RENAMED.get(key, key)  # a button sent before the plans changed
-        if key not in plans.CATALOGUE:
+        if key not in plans.PAID_PLANS:
             return False
         if merchant.queued_request_id is not None:
             queued = session.get(PlanRequest, merchant.queued_request_id)
@@ -544,8 +555,51 @@ def handle_plan_step(session: Session, event: InboundEvent, conversation: Conver
     return False
 
 
+def _take_trial(session: Session, event: InboundEvent, conversation: Conversation, merchant: Merchant) -> None:
+    """A new shop takes the free trial instead of paying. It waits for the same review."""
+    if not plans.can_take_trial(merchant):
+        show_plans(session, conversation, merchant)
+        return
+    claimed = session.execute(
+        select(PlanRequest.id).where(
+            PlanRequest.merchant_id == merchant.id, PlanRequest.status == PlanRequestStatus.PAYMENT_CLAIMED
+        )
+    ).first()
+    live = billing.merchant_live_deposit(session, merchant.id) if payments.automatic() else None
+    if claimed or live is not None:
+        box(session).text(conversation.phone, "You've already paid for a plan, so there's no need for the free trial. "
+                          "We'll message you as soon as we've checked it.")  # fmt: skip
+        return
+    merchant.trial_at = event.received_at
+    _supersede_unpaid(session, merchant, None, event.received_at)
+    clear(conversation)
+    trial = plans.CATALOGUE[plans.TRIAL]
+    box(session).text(
+        conversation.phone,
+        f"🎁 Great! We're checking {merchant.shop_name} now. Your {trial.drops} free deliveries start the moment "
+        f"your shop is approved, and last {plans.TRIAL_DAYS} days. We'll message you here.",
+    )
+    effects.notify_admins(
+        session,
+        f"🎁 Free trial: {merchant.shop_name} ({merchant.sells}), {local_phone(merchant.phone)}. "
+        f"Check its details and photos, then approve or turn it down: "
+        f"{get_settings().public_base_url}/admin/merchants/{merchant.id}",
+    )
+
+
 def handle_merchant_pending(session: Session, event: InboundEvent, conversation: Conversation) -> None:
     merchant = _merchant(session, conversation.phone)
+    if choice_of(event) == "trial:start":
+        _take_trial(session, event, conversation, merchant)
+        return
+    if merchants.on_trial_review(merchant):
+        clear(conversation)
+        box(session).text(
+            conversation.phone,
+            f"🔎 We're checking {merchant.shop_name}. Your free trial starts the moment your shop is approved. "
+            "We'll message you here.",
+        )
+        return
     if merchant.held_request_id is not None:
         clear(conversation)
         box(session).text(

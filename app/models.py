@@ -147,6 +147,7 @@ PLAN_KEYS = (
     "monthly_silver",
     "monthly_gold",
     "bundle",
+    "trial",  # the free trial: never bought, so no plan_requests row ever holds it
 )
 EXPECTED_DAILY_DROPS = ("1-2", "3-5", "6+")
 MEDIA_KINDS = ("pickup", "delivery")
@@ -216,6 +217,9 @@ class Merchant(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     reviewed_by: Mapped[str | None] = mapped_column(Text)
     review_note: Mapped[str | None] = mapped_column(Text)  # the reason, when turned down
+    # When the shop took the free trial (plans.TRIAL): once per shop, ever. While the shop is
+    # PENDING with this set and nothing paid, it waits for review and the trial starts on approval.
+    trial_at: Mapped[datetime | None] = mapped_column(TZDateTime)
 
 
 class PlanNotice(Base):

@@ -16,7 +16,7 @@
       <tr>
         <td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a><div class="small muted">{{ m.owner_name }} · {{ m.phone | phone }}</div></td>
         <td>
-          {% if m.status == "PENDING" and m.held_request_id %}<span class="pill warn">waiting for review</span>
+          {% if m.status == "PENDING" and (m.held_request_id or m.trial_at) %}<span class="pill warn">waiting for review{{ " · free trial" if not m.held_request_id }}</span>
           {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ m.status.lower() }}</span>{% endif %}
         </td>
         <td>{{ m.plan.replace('_', ' ').title() if m.plan else "-" }}</td>

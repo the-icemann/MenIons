@@ -185,15 +185,18 @@ def claimed_request(session: Session, merchant: Merchant) -> PlanRequest | None:
     ).scalar_one_or_none()
 
 
+def _waiting_for_review():
+    """Shops that paid, or took the free trial, and wait for an admin (app.merchants.waiting_for_review)."""
+    return (Merchant.status == MerchantStatus.PENDING) & or_(
+        Merchant.held_request_id.is_not(None), Merchant.trial_at.is_not(None)
+    )
+
+
 def overview(session: Session, now: datetime) -> Overview:
     day_start, day_end = kampala_day_bounds(kampala_date(now))
     count = lambda q: session.execute(q).scalar_one()  # noqa: E731
     return Overview(
-        awaiting_shops=count(
-            select(func.count(Merchant.id)).where(
-                Merchant.status == MerchantStatus.PENDING, Merchant.held_request_id.is_not(None)
-            )
-        ),
+        awaiting_shops=count(select(func.count(Merchant.id)).where(_waiting_for_review())),
         awaiting_payments=count(
             select(func.count(PlanRequest.id)).where(PlanRequest.status == PlanRequestStatus.PAYMENT_CLAIMED)
         ),
@@ -227,7 +230,7 @@ def overview(session: Session, now: datetime) -> Overview:
 def merchants(session: Session, status: str | None = None) -> list[Merchant]:
     q = select(Merchant).where(~Merchant.phone.startswith("removed-")).order_by(Merchant.id.desc())
     if status == "review":
-        q = q.where(Merchant.status == MerchantStatus.PENDING, Merchant.held_request_id.is_not(None))
+        q = q.where(_waiting_for_review())
     elif status:
         q = q.where(Merchant.status == status)
     return list(session.execute(q.limit(500)).scalars())
