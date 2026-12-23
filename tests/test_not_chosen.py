@@ -42,7 +42,7 @@ def test_the_office_starts_the_free_trial(session):
     pick(session, shop.phone, "plan:weekly_gold")  # chose a plan, never paid
     start, out = run(session, merchants.approve_on_trial, shop, "boss", T0)
     assert start.plan.key == plans.TRIAL and shop.status == MerchantStatus.ACTIVE
-    assert shop.trial_at == T0 and shop.drops_left == 5 and shop.reviewed_by == "boss"
+    assert shop.trial_at == T0 and shop.drops_left == 2 and shop.reviewed_by == "boss"
     assert "approved" in body(out, shop.phone)
     # The unpaid choice can't be paid later on top of the trial.
     requests = session.query(PlanRequest).filter_by(merchant_id=shop.id).all()

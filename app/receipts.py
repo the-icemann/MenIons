@@ -292,8 +292,11 @@ def issue_for_transition(
             ["Attempted", when],
         ]
         notes = [
-            "The parcel was not delivered. Our office reviews every failed delivery and tells you whether your drop "
-            "is given back. A re-delivery uses a drop only if this one was given back."
+            "The parcel was not delivered. It was a free trial delivery, so your drop has been given back "
+            "straight away. A re-delivery uses it again."
+            if data.get("trial_drop_returned")
+            else "The parcel was not delivered. Our office reviews every failed delivery and tells you whether your "
+            "drop is given back. A re-delivery uses a drop only if this one was given back."
         ]
         return [
             issue_receipt(

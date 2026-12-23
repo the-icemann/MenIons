@@ -90,13 +90,19 @@ old single Monthly plan became Monthly Bronze (migration 0007). Recommended plan
 1-2 deliveries a day, Weekly Gold for 3-5, Monthly Gold for 6+. Priority riders: Weekly Gold, every
 Monthly tier and the bundle. The WhatsApp plan list holds 10 rows at most, and all 10 are used.
 
-**Free trial** (`plans.TRIAL`, migration 0015): 5 free drops for 5 days, once per shop. A new shop
+**Free trial** (`plans.TRIAL`, migration 0015): 2 free drops for 5 days, once per shop. A new shop
 sees a *Try free* button above the plan list (it can't be a row: the list is full). Tapping it sets
 `merchant.trial_at` and cancels any unpaid plan choice; the shop then waits for the same review as a
-shop that paid (dashboard: "free trial"). Approving starts the 5 drops; turning it down refunds
+shop that paid (dashboard: "free trial"). Approving starts the 2 drops; turning it down refunds
 nothing. It is never sold (`plans.PAID_PLANS`), so it makes no plan request, invoice or receipt.
 Buying a plan during the trial starts it at once and ends the trial. Its reminders offer only
-*Choose a plan*.
+*Choose a plan*: one when both drops are used, one a day before the end, one when it has ended.
+
+**After the trial**: the shop's first Weekly, Monthly or Bundle plan, bought during the trial or within 7
+days of its end, comes with 3 extra drops on top (`plans.trial_extra_due`, `TRIAL_EXTRA_DROPS`,
+`TRIAL_EXTRA_DAYS`); a Daily plan doesn't. The reminders above carry the offer and its deadline. A
+delivery that fails while the shop is on the trial gets its drop back at once (no office review: the
+failure is marked reviewed, drop given back), so the shop gets a real second try.
 
 ## Plan renewals and thank-you drops
 
