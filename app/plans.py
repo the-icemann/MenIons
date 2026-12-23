@@ -57,11 +57,16 @@ CATALOGUE: dict[str, Plan] = {
         Plan("monthly_gold", "Monthly Gold", 114_000, 92, "month"),  # 1,239
         Plan("bundle", "No-Expiry Bundle", 350_000, 300, "none"),  # 1,167, never expires
         # Free, never sold: a new shop takes it instead of paying, once (start_trial).
-        Plan("trial", "Free Trial", 0, 5, "trial"),
+        Plan("trial", "Free Trial", 0, 2, "trial"),
     )
 }
 TRIAL = "trial"
 TRIAL_DAYS = 5
+# After the trial: the first Weekly, Monthly or Bundle plan bought within TRIAL_EXTRA_DAYS of the
+# trial's end (or during it) comes with TRIAL_EXTRA_DROPS more drops (trial_extra_due).
+TRIAL_EXTRA_DROPS = 3
+TRIAL_EXTRA_DAYS = 7
+TRIAL_EXTRA_PERIODS = ("week", "month", "none")
 # What a shop can pay for: everything but the trial.
 PAID_PLANS = tuple(key for key in CATALOGUE if key != TRIAL)
 assert tuple(CATALOGUE) == PLAN_KEYS, "plans.CATALOGUE and models.PLAN_KEYS must list the same plans"
@@ -238,7 +243,7 @@ def can_take_trial(merchant: Merchant) -> bool:
 
 
 def start_trial(merchant: Merchant, at: datetime) -> PlanStart:
-    """The shop passed review on the free trial: its 5 drops start now."""
+    """The shop passed review on the free trial: its free drops start now."""
     activate_plan(merchant, TRIAL, at)
     return PlanStart(get_plan(TRIAL), False, at, merchant.plan_ends, 0)
 
@@ -261,6 +266,37 @@ class PlanStart:
     starts: datetime
     ends: datetime
     bonus: int  # thank-you drops given
+    trial_extra: int = 0  # extra drops for a first plan bought after the free trial
+
+
+def trial_extra_deadline(merchant: Merchant) -> datetime | None:
+    """Until when a shop on (or just off) the free trial gets the extra drops with a first plan.
+    None if it isn't on the trial (it has bought a plan since, or never took it)."""
+    if merchant.plan != TRIAL or merchant.plan_ends is None:
+        return None
+    return merchant.plan_ends + timedelta(days=TRIAL_EXTRA_DAYS)
+
+
+def trial_extra_due(merchant: Merchant, plan: Plan, at: datetime) -> int:
+    """The extra drops a plan starting now comes with: TRIAL_EXTRA_DROPS for a shop whose
+    current plan is the free trial, buying a Weekly, Monthly or Bundle plan by the deadline."""
+    deadline = trial_extra_deadline(merchant)
+    if deadline is None or plan.period not in TRIAL_EXTRA_PERIODS or at > deadline:
+        return 0
+    return TRIAL_EXTRA_DROPS
+
+
+def trial_extra_offer(merchant: Merchant, at: datetime) -> str:
+    """The offer, for messages to a shop on the free trial: empty once it has lapsed."""
+    from app.bots.common import when  # bots import this module
+
+    deadline = trial_extra_deadline(merchant)
+    if deadline is None or at > deadline:
+        return ""
+    return (
+        f"🎁 Choose a Weekly, Monthly or the No-Expiry Bundle plan by {when(deadline)} and get "
+        f"{TRIAL_EXTRA_DROPS} extra drops on top of it."
+    )
 
 
 def _renew_monthly(merchant: Merchant, new_plan: str) -> bool:
@@ -295,7 +331,12 @@ def start_or_queue(merchant: Merchant, request: PlanRequest, at: datetime) -> Pl
         and merchant.plan_ends <= at <= merchant.plan_ends + RENEWAL_GRACE
     )
     request.starts_at = at
-    return _start(merchant, plan.key, at, thank_you=lapsed_in_grace)
+    extra = trial_extra_due(merchant, plan, at)
+    start = _start(merchant, plan.key, at, thank_you=lapsed_in_grace)
+    if extra:
+        merchant.drops_left = (merchant.drops_left or 0) + extra
+        start = PlanStart(start.plan, False, start.starts, start.ends, start.bonus, extra)
+    return start
 
 
 def start_message(start: PlanStart) -> str:
@@ -315,7 +356,14 @@ def start_message(start: PlanStart) -> str:
     if start.plan.key == TRIAL:
         return (
             f"Your *free trial* has started: {start.plan.drops} free drops {until(start.ends)}. "
-            "When you're ready, choose a plan from the menu (*Buy or renew plan*)."
+            f"Then choose a plan from the menu (*Buy or renew plan*): a Weekly, Monthly or the No-Expiry Bundle "
+            f"plan comes with {TRIAL_EXTRA_DROPS} extra drops if you buy it within {TRIAL_EXTRA_DAYS} days of "
+            "your trial ending."
+        )
+    if start.trial_extra:
+        return (
+            f"Your *{start.plan.name}* plan is active: {start.plan.drops} drops + {start.trial_extra} extra "
+            f"for trying Menions = {start.plan.drops + start.trial_extra} drops {until(start.ends)}."
         )
     text = f"Your *{start.plan.name}* plan is active: {start.plan.drops} drops {until(start.ends)}."
     if start.bonus:

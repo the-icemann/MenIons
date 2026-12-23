@@ -1,13 +1,23 @@
-"""The free trial: a new shop takes 5 drops for 5 days instead of paying, once, after review."""
+"""The free trial: a new shop takes 2 drops for 5 days instead of paying, once, after review."""
 
 from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
 
-from app import merchants, plans, renewals
-from app.models import FiscalDocument, MerchantStatus, PlanRequest, PlanRequestStatus, Receipt, Refund
-from tests.conftest import T0, make_merchant
+from app import merchants, orders, plans, renewals
+from app.models import (
+    FailureReview,
+    FiscalDocument,
+    MerchantStatus,
+    OrderStatus,
+    PlanRequest,
+    PlanRequestStatus,
+    Receipt,
+    ReceiptType,
+    Refund,
+)
+from tests.conftest import T0, advance, arrive, book, make_merchant, make_rider
 from tests.test_billing import new_shop, run
 from tests.test_bots import ADMIN, body, buttons, pick, say, tap
 
@@ -39,7 +49,7 @@ def test_taking_the_trial_waits_for_review_then_starts_5_drops_for_5_days(sessio
     later = T0 + timedelta(hours=3)
     start, out = run(session, merchants.approve, merchant, "boss", later)
     assert merchant.status == MerchantStatus.ACTIVE and merchant.plan == plans.TRIAL
-    assert merchant.drops_left == 5 and merchant.plan_starts == later
+    assert merchant.drops_left == 2 and merchant.plan_starts == later
     assert merchant.plan_ends == later + timedelta(days=5)
     assert "free trial* has started" in body(out, merchant.phone)
     # The shop-approved template says "the plan you paid for": not used for a trial.
@@ -97,19 +107,63 @@ def test_taking_the_trial_cancels_an_unpaid_plan_choice(session):
     assert request.status == PlanRequestStatus.REJECTED and request.approved_by == "superseded"
 
 
-def test_buying_a_plan_during_the_trial_starts_it_now_and_ends_the_trial(session):
+def test_buying_a_plan_during_the_trial_starts_it_now_with_3_extra_drops(session):
     merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
     request = plans.create_plan_request(session, merchant, "weekly_gold", T0 + timedelta(days=1))
     approval = plans.approve_plan_request(session, request, "admin", T0 + timedelta(days=1))
-    assert not approval.start.queued and merchant.plan == "weekly_gold" and merchant.drops_left == 28
+    assert not approval.start.queued and merchant.plan == "weekly_gold"
+    assert approval.start.trial_extra == 3 and merchant.drops_left == 28 + 3
+    assert "28 drops + 3 extra" in plans.start_message(approval.start)
 
 
-def test_trial_reminders_point_to_paid_plans(session):
+def test_a_daily_plan_after_the_trial_has_no_extra_drops(session):
     merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
-    merchant.drops_left = 1
+    request = plans.create_plan_request(session, merchant, "daily_gold", T0 + timedelta(days=1))
+    approval = plans.approve_plan_request(session, request, "admin", T0 + timedelta(days=1))
+    assert approval.start.trial_extra == 0 and merchant.drops_left == 7
+
+
+@pytest.mark.parametrize(("days_after_end", "extra"), [(6, 3), (8, 0)])
+def test_the_extra_drops_last_7_days_after_the_trial_ends(session, days_after_end, extra):
+    merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
+    at = merchant.plan_ends + timedelta(days=days_after_end)
+    request = plans.create_plan_request(session, merchant, "monthly_bronze", at)
+    approval = plans.approve_plan_request(session, request, "admin", at)
+    assert approval.start.trial_extra == extra and merchant.drops_left == 72 + extra
+    # Once only: the next plan is an ordinary one.
+    again = plans.create_plan_request(session, merchant, "weekly_gold", at + timedelta(days=40))
+    assert plans.approve_plan_request(session, again, "admin", at + timedelta(days=40)).start.trial_extra == 0
+
+
+def test_trial_reminders_point_to_paid_plans_with_the_offer(session):
+    merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
+    assert merchant.drops_left == 2
+    merchant.drops_left = 1  # one free drop used: no nagging yet
     _, out = run(session, renewals.remind, merchant, T0 + timedelta(hours=1))
-    assert "Choose a plan" in body(out, merchant.phone)
+    assert not [m for m in out if m.phone == merchant.phone]
+
+    merchant.drops_left = 0  # both used: urge a plan, with the extra drops
+    _, out = run(session, renewals.remind, merchant, T0 + timedelta(hours=2))
+    text = body(out, merchant.phone)
+    assert "used all 2 free drops" in text and "3 extra drops" in text and "Weekly, Monthly" in text
     assert _ids(out, merchant.phone) == ["m:buy"]
 
     _, out = run(session, renewals.remind, merchant, T0 + timedelta(days=5, hours=1))
-    assert "free trial* ended" in body(out, merchant.phone) and _ids(out, merchant.phone) == ["m:buy"]
+    text = body(out, merchant.phone)
+    assert "free trial* ended" in text and "3 extra drops" in text and _ids(out, merchant.phone) == ["m:buy"]
+
+
+def test_a_failed_trial_delivery_gives_the_drop_back_at_once(session):
+    merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
+    rider = make_rider(session)
+    order = advance(session, book(session, merchant), rider, OrderStatus.PICKED_UP)
+    assert merchant.drops_left == 1
+    arrive(session, order, rider, at=T0 + timedelta(minutes=5))
+    orders.transition(session, order, OrderStatus.FAILED, "rider", rider.id, {"reason": "unreachable"},
+                      at=T0 + timedelta(minutes=6))  # fmt: skip
+    assert merchant.drops_left == 2 and not order.drop_used
+    assert order.failure_review == FailureReview.DROP_RETURNED  # nothing for the office to review
+    notice = session.execute(
+        select(Receipt).where(Receipt.type == ReceiptType.FAILED_DELIVERY_MERCHANT)
+    ).scalar_one()  # fmt: skip
+    assert "free trial delivery" in str(notice.snapshot)

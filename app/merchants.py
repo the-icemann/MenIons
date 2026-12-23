@@ -3,7 +3,7 @@ sells) and pays for a plan. The plan is held (merchant.held_request_id) until an
 the shop: approving starts the plan from that moment; turning it down refunds the payment.
 
 A new shop can take the free trial instead of paying (merchant.trial_at, plans.TRIAL): it waits
-for the same review, approving starts the 5 free drops, and turning it down refunds nothing.
+for the same review, approving starts the free drops, and turning it down refunds nothing.
 
 A shop that registered but hasn't chosen a plan or the trial yet (not_chosen) is shown to the
 office too: it can start the free trial for the shop (approve_on_trial) or turn it down."""

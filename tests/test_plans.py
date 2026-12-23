@@ -25,7 +25,7 @@ def test_catalogue_matches_the_brief():
         "monthly_silver": (104_000, 82, "month"),
         "monthly_gold": (114_000, 92, "month"),
         "bundle": (350_000, 300, "none"),
-        "trial": (0, 5, "trial"),
+        "trial": (0, 2, "trial"),
     }
     # Each step down the list is cheaper per drop, apart from the bundle, which pays for never expiring.
     per_drop = [p.price_ugx / p.drops for p in plans.CATALOGUE.values() if p.expires and p.key in plans.PAID_PLANS]

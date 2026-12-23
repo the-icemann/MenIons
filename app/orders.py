@@ -25,6 +25,7 @@ from app.models import (
     AdminAlert,
     CheckIn,
     EventKind,
+    FailureReview,
     Media,
     Merchant,
     MerchantStatus,
@@ -422,6 +423,11 @@ def transition(
                 raise TransitionConditionFailed("fail_reason_missing", f"reason must be one of {sorted(FAIL_REASONS)}")
             # The parcel's way back starts with the rider; the office reviews each failure anew.
             order.parcel_return, order.failure_review = ParcelReturn.WITH_RIDER, None
+            # A free trial drop comes back at once: the shop gets a real second try, no review needed.
+            merchant = _lock(session, Merchant, order.merchant_id)
+            if merchant.plan == plans.TRIAL and plans.return_drop(merchant, order, at):
+                order.failure_review = FailureReview.DROP_RETURNED
+                data["trial_drop_returned"] = True
 
         elif to_status == S.CANCELLED:
             if actor == A.MERCHANT and actor_id != order.merchant_id:
