@@ -2,7 +2,8 @@
 
 Two kinds of things wait for us:
 - queues: shops to review, payments to confirm, rider applications, deliveries just outside the
-  area, failed deliveries, sign-ups. They empty themselves when the work is done.
+  area, failed deliveries, sign-ups, shops that registered but haven't chosen a plan. They empty
+  themselves when the work is done.
 - alerts (admin_alerts): something went wrong or needs a look. Each stays open until someone
   marks it handled.
 
@@ -17,6 +18,7 @@ from datetime import datetime
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app import merchants as shops
 from app import signups
 from app.dashboard import data
 from app.models import (
@@ -73,6 +75,9 @@ def summary(session: Session) -> Summary:
         Queue("shops", "shop waiting for review", "shops waiting for review", count(
             select(func.count(Merchant.id)).where(data._waiting_for_review())
         ), "/admin/approvals#shops", "warn"),
+        Queue("unchosen", "shop registered without a plan", "shops registered without a plan", count(
+            select(func.count(Merchant.id)).where(shops.not_chosen())
+        ), "/admin/approvals#unchosen", "warn"),
         Queue("failed", "failed delivery to deal with", "failed deliveries to deal with",
               len(data.failed_parcels(session)),
               "/admin/approvals#failed", "warn"),

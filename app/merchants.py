@@ -3,19 +3,22 @@ sells) and pays for a plan. The plan is held (merchant.held_request_id) until an
 the shop: approving starts the plan from that moment; turning it down refunds the payment.
 
 A new shop can take the free trial instead of paying (merchant.trial_at, plans.TRIAL): it waits
-for the same review, approving starts the 5 free drops, and turning it down refunds nothing."""
+for the same review, approving starts the 5 free drops, and turning it down refunds nothing.
+
+A shop that registered but hasn't chosen a plan or the trial yet (not_chosen) is shown to the
+office too: it can start the free trial for the shop (approve_on_trial) or turn it down."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
 from app import billing, plans
 from app.bots.common import box, local_phone
 from app.bots.effects import notify_admins
-from app.models import Conversation, Merchant, MerchantStatus, PlanRequest, Refund
+from app.models import Conversation, Merchant, MerchantStatus, PlanRequest, PlanRequestStatus, Refund
 from app.whatsapp import templates
 
 MAX_SAMPLE_PHOTOS = 3
@@ -35,6 +38,41 @@ def waiting_for_review():
 def awaiting_review(session: Session) -> list[Merchant]:
     """Shops that paid (or took the free trial) and are waiting for an admin, oldest first."""
     return list(session.execute(select(Merchant).where(waiting_for_review()).order_by(Merchant.id)).scalars())
+
+
+def not_chosen():
+    """The WHERE clause for registered shops that haven't chosen a plan or the free trial yet, and
+    have no payment claimed (a claimed payment is in the payments queue instead)."""
+    claimed = exists().where(
+        PlanRequest.merchant_id == Merchant.id, PlanRequest.status == PlanRequestStatus.PAYMENT_CLAIMED
+    )
+    return (
+        (Merchant.status == MerchantStatus.PENDING)
+        & Merchant.held_request_id.is_(None)
+        & Merchant.trial_at.is_(None)
+        & ~claimed
+    )
+
+
+def registered_not_chosen(session: Session) -> list[Merchant]:
+    """Registered shops that stopped before choosing a plan or the free trial, newest first."""
+    return list(session.execute(select(Merchant).where(not_chosen()).order_by(Merchant.id.desc())).scalars())
+
+
+def is_not_chosen(merchant: Merchant) -> bool:
+    return (
+        merchant.status == MerchantStatus.PENDING and merchant.held_request_id is None and merchant.trial_at is None
+    )
+
+
+def payment_under_way(session: Session, merchant: Merchant) -> bool:
+    """A payment the shop says it sent by hand, or a PIN prompt still running."""
+    claimed = session.execute(
+        select(PlanRequest.id).where(
+            PlanRequest.merchant_id == merchant.id, PlanRequest.status == PlanRequestStatus.PAYMENT_CLAIMED
+        )
+    ).first()
+    return claimed is not None or billing.merchant_live_deposit(session, merchant.id) is not None
 
 
 def on_trial_review(merchant: Merchant) -> bool:
@@ -86,6 +124,22 @@ def approve(session: Session, merchant: Merchant, admin: str, at: datetime) -> p
     return start
 
 
+def approve_on_trial(session: Session, merchant: Merchant, admin: str, at: datetime) -> plans.PlanStart:
+    """The office starts the free trial for a shop that registered but hasn't chosen a plan or
+    the trial: the same as the shop tapping Try free, then being approved."""
+    merchant = _lock(session, merchant)
+    if not is_not_chosen(merchant) or not plans.can_take_trial(merchant):
+        raise ReviewError(f"{merchant.shop_name} can't be started on the free trial now")
+    if payment_under_way(session, merchant):
+        raise ReviewError(f"{merchant.shop_name} has a payment under way: deal with the payment instead")
+    from app.bots import merchant as merchant_bot
+
+    merchant.trial_at = at
+    merchant_bot._supersede_unpaid(session, merchant, None, at)
+    session.flush()
+    return approve(session, merchant, admin, at)
+
+
 def reject(session: Session, merchant: Merchant, admin: str, reason: str, at: datetime) -> Refund | None:
     """The shop is turned down: it is told why and its payment is sent back. A payment made
     by hand (not through pawaPay) must already have been sent back by hand: this records it.
@@ -94,7 +148,15 @@ def reject(session: Session, merchant: Merchant, admin: str, reason: str, at: da
     if not reason:
         raise ReviewError("give a reason: the shop is told it")
     merchant = _lock(session, merchant)
-    request = _held(session, merchant)
+    if is_not_chosen(merchant):  # registered, nothing chosen: nothing paid, unless a payment is under way
+        if payment_under_way(session, merchant):
+            raise ReviewError(f"{merchant.shop_name} has a payment under way: deal with the payment first")
+        from app.bots import merchant as merchant_bot
+
+        merchant_bot._supersede_unpaid(session, merchant, None, at)  # a plan chosen and never paid
+        request = None
+    else:
+        request = _held(session, merchant)
     merchant.status = MerchantStatus.REJECTED
     merchant.held_request_id = None
     merchant.reviewed_at, merchant.reviewed_by, merchant.review_note = at, admin, reason[:300]
@@ -103,7 +165,7 @@ def reject(session: Session, merchant: Merchant, admin: str, reason: str, at: da
     sorry = f"Sorry, we can't take on {merchant.shop_name} right now: {merchant.review_note}"
     if request is None:
         box(session).text(merchant.phone, sorry)
-        notify_admins(session, f"⛔ {who} (free trial) turned down by {admin}: {merchant.review_note}")
+        notify_admins(session, f"⛔ {who} (nothing paid) turned down by {admin}: {merchant.review_note}")
         return None
     box(session).text(merchant.phone, sorry + "\n\nYour payment is being sent back to you.")
     try:

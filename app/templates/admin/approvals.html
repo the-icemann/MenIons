@@ -74,6 +74,29 @@
   {% else %}<p class="muted" style="margin:0">No shops waiting.</p>{% endif %}
 </div>
 
+<h2 id="unchosen">Registered, no plan chosen yet ({{ unchosen | length }})</h2>
+<p class="small muted">They finished signing up but haven't picked a plan or tapped Try free, so there's nothing to review yet.
+  Follow them up, or open the shop to start its free trial for them or turn it down.</p>
+<div class="panel scroll">
+  {% if unchosen %}
+  <table>
+    <thead><tr><th>Shop</th><th>Sells</th><th>Owner</th><th>Photos</th><th>Registered</th><th></th></tr></thead>
+    <tbody>
+    {% for m in unchosen %}
+      <tr>
+        <td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a><div class="small muted">{{ m.phone | phone }}</div></td>
+        <td>{{ m.sells or "-" }}</td>
+        <td>{{ m.owner_name }}</td>
+        <td><div class="thumbs">{% for p in m.sample_photos %}<a href="/admin/merchants/{{ m.id }}/photos/{{ loop.index0 }}" target="_blank"><img src="/admin/merchants/{{ m.id }}/photos/{{ loop.index0 }}" alt="Product photo {{ loop.index }} from {{ m.shop_name }}" loading="lazy"></a>{% else %}none{% endfor %}</div></td>
+        <td class="small">{{ m.created_at | when }}</td>
+        <td><a class="btn small" href="/admin/merchants/{{ m.id }}">Open</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="margin:0">None.</p>{% endif %}
+</div>
+
 <h2 id="failed">Failed deliveries to deal with ({{ failed | length }})</h2>
 <div class="panel scroll">
   {% if failed %}

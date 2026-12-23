@@ -7,6 +7,7 @@
 <p class="small"><a href="/admin/merchants">← Merchants</a></p>
 <h1>{{ m.shop_name }}
   {% if d.held or trial_review %}<span class="pill warn">waiting for review{{ " · free trial" if trial_review }}</span>
+  {% elif not_chosen %}<span class="pill warn">registered · no plan chosen</span>
   {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ m.status.lower() }}</span>{% endif %}
 </h1>
 
@@ -87,6 +88,29 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label class="small muted" for="reason">Reason (the shop is told it)</label>
       <input type="text" id="reason" name="reason" required maxlength="300" placeholder="e.g. the photos don't match what you sell">
+      <button class="btn danger" type="submit" style="margin-top:8px">Turn down</button>
+    </form>
+    {% else %}<p class="small muted" style="margin:0">Not right? Only an owner can turn a shop down: tell one of the owners why.</p>{% endif %}
+  </div>
+</div>
+{% elif not_chosen %}
+<div class="panel" style="border-color: var(--warn); margin-bottom: 16px">
+  <h2 style="margin-top:0">Registered, no plan chosen yet</h2>
+  <p>Signed up on {{ m.created_at | when }} but hasn't chosen a plan or tapped Try free, so nothing is waiting for review.
+    Check the details, the pickup pin and the product photos below.
+    {% if can_trial %}You can start the free trial for them: {{ trial_drops }} free drops for {{ trial_days }} days, starting now, and they're told on WhatsApp.{% endif %}</p>
+  <div class="two">
+    {% if can_trial %}
+    <form method="post" action="/admin/merchants/{{ m.id }}/approve-trial">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit">Approve and start the free trial</button>
+    </form>
+    {% else %}<p class="small muted" style="margin:0">The free trial isn't open to this shop. It can still choose a paid plan on WhatsApp.</p>{% endif %}
+    {% if owner %}
+    <form method="post" action="/admin/merchants/{{ m.id }}/reject">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="small muted" for="reason">Reason (the shop is told it)</label>
+      <input type="text" id="reason" name="reason" required maxlength="300" placeholder="e.g. we don't deliver for this kind of shop">
       <button class="btn danger" type="submit" style="margin-top:8px">Turn down</button>
     </form>
     {% else %}<p class="small muted" style="margin:0">Not right? Only an owner can turn a shop down: tell one of the owners why.</p>{% endif %}
