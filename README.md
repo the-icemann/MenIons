@@ -252,6 +252,12 @@ refunds the payment through pawaPay, or records a refund already sent by hand. A
 reviewed before (ACTIVE) starts at once when it renews. Photos of a turned-down shop are deleted
 `DATA_RETENTION_DAYS` after the review, and on `/forget`.
 
+A shop that registered but stopped before choosing a plan or the free trial (`merchants.not_chosen`)
+is listed on Approvals under "Registered, no plan chosen yet" and counted by the notifications from the
+moment it registers. On its page the office can start its free trial for it (`approve_on_trial`: the same
+as the shop tapping Try free and being approved; any plan it chose but never paid is dropped) or, as an
+owner, turn it down (nothing to refund). Neither is allowed while a payment of the shop's is under way.
+
 ## Admin dashboard
 
 `<PUBLIC_BASE_URL>/admin` (`app/dashboard/`). Sign-in is Google (the address must be in `ADMIN_EMAILS`,

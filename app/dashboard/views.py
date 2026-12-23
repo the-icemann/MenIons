@@ -395,6 +395,7 @@ def approvals(request: Request, session: Session = Depends(get_session)):
         "failed": data.failed_parcels(session), "step_labels": parcels.STEP_LABELS,
         "csrf": signed.session.csrf_token,
         "held_requests": {m.id: data.merchant_detail(session, m, utcnow()).held for m in held},
+        "unchosen": shops.registered_not_chosen(session),
     })  # fmt: skip
 
 
@@ -431,6 +432,8 @@ def merchant_page(request: Request, merchant_id: int, session: Session = Depends
         "plan_live": plans.plan_active(merchant, now),
         "by_hand": shops.paid_by_hand(session, merchant), "csrf": signed.session.csrf_token,
         "trial_review": shops.on_trial_review(merchant),
+        "not_chosen": shops.is_not_chosen(merchant) and claimed is None,
+        "can_trial": plans.can_take_trial(merchant) and not shops.payment_under_way(session, merchant),
         "trial_drops": plans.CATALOGUE[plans.TRIAL].drops, "trial_days": plans.TRIAL_DAYS,
         "claimed": claimed, "claimed_plan": plans.get_plan(claimed.plan) if claimed else None,
         "base": get_settings().public_base_url.rstrip("/"),
@@ -650,6 +653,26 @@ def merchant_approve(
     return _back(f"/admin/merchants/{merchant.id}", f"Approved: {start.plan.name} started.")
 
 
+@router.post("/merchants/{merchant_id}/approve-trial")
+def merchant_approve_trial(
+    request: Request, merchant_id: int, csrf: str = Form(""), session: Session = Depends(get_session)
+):
+    """A shop that registered but never chose: the office starts its free trial."""
+    signed = _approver_guard(session, request, csrf)
+    now = utcnow()
+    merchant = _merchant(session, merchant_id)
+    discard_outbox(session)
+    try:
+        start = shops.approve_on_trial(session, merchant, signed.admin.email, now)
+    except shops.ReviewError as exc:
+        session.rollback()
+        return _back(f"/admin/merchants/{merchant.id}", str(exc))
+    activity.record(session, request, "shop_approved", signed.admin.email, now,
+                    shop=merchant.shop_name, merchant_id=merchant.id, plan=start.plan.name)  # fmt: skip
+    _commit_and_send(session, now)
+    return _back(f"/admin/merchants/{merchant.id}", f"Approved: {start.plan.name} started.")
+
+
 @router.post("/merchants/{merchant_id}/reject")
 def merchant_reject(
     request: Request,
@@ -676,7 +699,7 @@ def merchant_reject(
                     shop=merchant.shop_name, merchant_id=merchant.id, reason=merchant.review_note)  # fmt: skip
     _commit_and_send(session, now)
     if refund is None:
-        return _back(f"/admin/merchants/{merchant.id}", "Turned down. It was on the free trial: nothing to refund.")
+        return _back(f"/admin/merchants/{merchant.id}", "Turned down. Nothing was paid: nothing to refund.")
     how = "recorded as sent back by hand" if refund.method == "manual" else "sent to pawaPay"
     return _back(f"/admin/merchants/{merchant.id}", f"Turned down. Refund {how}.")
 
