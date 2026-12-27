@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app import merchants, orders, plans, renewals
+from app.config import get_settings
 from app.models import (
     FailureReview,
     FiscalDocument,
@@ -188,3 +189,34 @@ def test_a_failed_trial_delivery_gives_the_drop_back_at_once(session):
         select(Receipt).where(Receipt.type == ReceiptType.FAILED_DELIVERY_MERCHANT)
     ).scalar_one()  # fmt: skip
     assert "free trial delivery" in str(notice.snapshot)
+
+
+def test_the_trial_invitation_mentions_the_extra_drops(session):
+    merchant = new_shop(session)
+    assert "3 extra drops" in body(say(session, merchant.phone, "hi"), merchant.phone)
+    assert "3 extra drops" in body(tap(session, merchant.phone, "trial:start"), merchant.phone)
+
+
+def test_choosing_a_weekly_plan_on_the_trial_shows_the_extra_drops(session):
+    merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
+    text = body(pick(session, merchant.phone, "plan:weekly_gold"), merchant.phone)
+    assert "3 extra drops for trying Menions: 31 drops in all" in text
+
+
+def test_choosing_a_daily_plan_on_the_trial_points_to_the_extra_drops(session):
+    merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
+    text = body(pick(session, merchant.phone, "plan:daily_gold"), merchant.phone)
+    assert "would come with 3 extra drops" in text and "for trying Menions" not in text
+
+
+def test_paying_by_pin_on_the_trial_says_the_free_drops_expire(session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "payments_provider", "pawapay")
+    merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
+    text = body(pick(session, merchant.phone, "plan:monthly_bronze"), merchant.phone)
+    assert "ends your free trial: its 2 unused free drops will expire" in text
+    assert "3 extra drops for trying Menions: 75 drops in all" in text
+
+
+def test_a_shop_that_never_took_the_trial_sees_no_offer(session):
+    merchant = make_merchant(session, plan="daily_gold", at=T0)
+    assert "extra drops" not in body(pick(session, merchant.phone, "plan:weekly_gold"), merchant.phone)
