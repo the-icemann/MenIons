@@ -33,7 +33,7 @@ def test_a_new_shop_is_offered_the_trial_next_to_the_plans(session):
     assert "trial:start" in _ids(out, merchant.phone)
 
 
-def test_taking_the_trial_waits_for_review_then_starts_5_drops_for_5_days(session):
+def test_taking_the_trial_waits_for_review_then_starts_2_drops_for_5_days(session):
     merchant = new_shop(session)
     say(session, merchant.phone, "hi")
     out = tap(session, merchant.phone, "trial:start")
@@ -121,6 +121,27 @@ def test_a_daily_plan_after_the_trial_has_no_extra_drops(session):
     request = plans.create_plan_request(session, merchant, "daily_gold", T0 + timedelta(days=1))
     approval = plans.approve_plan_request(session, request, "admin", T0 + timedelta(days=1))
     assert approval.start.trial_extra == 0 and merchant.drops_left == 7
+
+
+@pytest.mark.parametrize(("days_after_end", "extra"), [(3, 3), (8, 0)])
+def test_a_daily_plan_first_keeps_the_offer_for_a_weekly_one(session, days_after_end, extra):
+    merchant = make_merchant(session, plan=plans.TRIAL, at=T0)
+    trial_ends = merchant.plan_ends
+    daily = plans.create_plan_request(session, merchant, "daily_gold", trial_ends + timedelta(days=1))
+    assert plans.approve_plan_request(session, daily, "admin", trial_ends + timedelta(days=1)).start.trial_extra == 0
+    assert merchant.trial_ends == trial_ends and merchant.trial_extra_at is None  # the trial's end is kept
+    at = trial_ends + timedelta(days=days_after_end)
+    weekly = plans.create_plan_request(session, merchant, "weekly_gold", at)
+    approval = plans.approve_plan_request(session, weekly, "admin", at)
+    assert approval.start.trial_extra == extra and merchant.drops_left == 28 + extra
+    assert merchant.trial_extra_at == (at if extra else None)
+
+
+def test_a_shop_that_never_took_the_trial_gets_no_extra_drops(session):
+    merchant = make_merchant(session, plan="daily_gold", at=T0)
+    assert merchant.trial_ends is None
+    request = plans.create_plan_request(session, merchant, "weekly_gold", T0 + timedelta(hours=1))
+    assert plans.approve_plan_request(session, request, "admin", T0 + timedelta(hours=1)).start.trial_extra == 0
 
 
 @pytest.mark.parametrize(("days_after_end", "extra"), [(6, 3), (8, 0)])
