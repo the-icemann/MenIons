@@ -26,6 +26,7 @@ from app.bots.common import (
     ugx,
     when,
 )
+from app.clock import utcnow
 from app.config import get_settings
 from app.events import ContactShared, InboundEvent, LocationShared, MediaReceived
 from app.messaging import Outgoing, save_media
@@ -253,7 +254,9 @@ def _confirm_details(out, phone: str, c: dict) -> None:
 
 TRIAL_OFFER = (
     f"🎁 *New here? Try Menions free*: {plans.CATALOGUE[plans.TRIAL].drops} free deliveries to use within "
-    f"{plans.TRIAL_DAYS} days. No payment. Or choose a paid plan below."
+    f"{plans.TRIAL_DAYS} days. No payment. After that, a Weekly, Monthly or No-Expiry Bundle plan comes with "
+    f"{plans.TRIAL_EXTRA_DROPS} extra drops if you buy it within {plans.TRIAL_EXTRA_DAYS} days of your trial ending.\n\n"
+    "Or choose a paid plan below."
 )
 
 
@@ -286,13 +289,30 @@ def show_plans(session: Session, conversation: Conversation, merchant: Merchant)
     box(session).list(conversation.phone, body, "See plans", sections)
 
 
-def _payment_instructions(request: PlanRequest) -> str:
+def _trial_extra_note(merchant: Merchant, plan_key: str, at: datetime) -> str:
+    """For a shop that took the free trial: the extra drops this plan comes with, or a nudge
+    towards a plan that would get them. Empty once the offer is used or has lapsed."""
+    plan = plans.get_plan(plan_key)
+    extra = plans.trial_extra_due(merchant, plan, at)
+    if extra:
+        return f" 🎁 You also get {extra} extra drops for trying Menions: {plan.drops + extra} drops in all."
+    deadline = plans.trial_extra_deadline(merchant)
+    if deadline is not None and at <= deadline:
+        return (
+            f" A Weekly, Monthly or No-Expiry Bundle plan would come with {plans.TRIAL_EXTRA_DROPS} extra drops "
+            f"(until {when(deadline)})."
+        )
+    return ""
+
+
+def _payment_instructions(request: PlanRequest, merchant: Merchant) -> str:
     settings = get_settings()
     plan = plans.get_plan(request.plan)
     to = _momo_number(settings.momo_pay_number) or "our Mobile Money number"
     name = f" ({settings.momo_pay_name})" if settings.momo_pay_name else ""
     return (
-        f"*{plan.name}*: {ugx(plan.price_ugx)} for {plan.drops} drops.\n\n"
+        f"*{plan.name}*: {ugx(plan.price_ugx)} for {plan.drops} drops."
+        f"{_trial_extra_note(merchant, plan.key, request.created_at or utcnow())}\n\n"
         f"1. Send {ugx(request.amount_ugx)} by Mobile Money (MTN or Airtel) to *{to}*{name}.\n"
         f"2. Use this as the reason/reference: *{request.momo_reference}*\n"
         "3. Tap *I've paid* below.\n\nWe check each payment by hand, and your plan starts as soon as we've confirmed it. "
@@ -311,13 +331,21 @@ def _momo_number(number: str) -> str:
 
 
 def _start_note(merchant: Merchant, plan_key: str, at: datetime) -> str:
-    """When the plan being bought would start, and what happens to the current one."""
+    """When the plan being bought would start, what happens to the current one, and any extra
+    drops for a shop that took the free trial."""
+    return _when_it_starts(merchant, plan_key, at) + _trial_extra_note(merchant, plan_key, at)
+
+
+def _when_it_starts(merchant: Merchant, plan_key: str, at: datetime) -> str:
     left = merchant.drops_left or 0
     if not plans.plan_active(merchant, at) or left <= 0:
         return "your plan starts straight away."
     current = plans.get_plan(merchant.plan)
     if current.key == plans.TRIAL:
-        return f"it starts straight away and ends your free trial ({left} free drops left)."
+        return (
+            f"it starts straight away and ends your free trial: its {left} unused free "
+            f"drop{'s' if left != 1 else ''} will expire."
+        )
     if merchant.plan == plan_key:
         if plans.never_ends(merchant.plan_ends):
             return f"it starts when you use up your current {left} drops. Nothing is lost."
@@ -346,7 +374,8 @@ def _ask_to_pay(session: Session, conversation: Conversation, merchant: Merchant
 
 def _show_manual(session: Session, conversation: Conversation, request: PlanRequest) -> None:
     go(conversation, "plan:manual", request_id=request.id)
-    box(session).buttons(conversation.phone, _payment_instructions(request),
+    merchant = session.get(Merchant, request.merchant_id)
+    box(session).buttons(conversation.phone, _payment_instructions(request, merchant),
                          [(f"paid:{request.id}", "I've paid"), ("plan:change", "Change plan")])  # fmt: skip
 
 
@@ -577,7 +606,9 @@ def _take_trial(session: Session, event: InboundEvent, conversation: Conversatio
     box(session).text(
         conversation.phone,
         f"🎁 Great! We're checking {merchant.shop_name} now. Your {trial.drops} free deliveries start the moment "
-        f"your shop is approved, and last {plans.TRIAL_DAYS} days. We'll message you here.",
+        f"your shop is approved, and last {plans.TRIAL_DAYS} days. After that, a Weekly, Monthly or No-Expiry Bundle "
+        f"plan comes with {plans.TRIAL_EXTRA_DROPS} extra drops if you buy it within {plans.TRIAL_EXTRA_DAYS} days. "
+        "We'll message you here.",
     )
     effects.notify_admins(
         session,
