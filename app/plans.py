@@ -230,6 +230,8 @@ def activate_plan(merchant: Merchant, plan_key: str, at: datetime) -> None:
     merchant.plan_ends = plan_end(plan, at)
     merchant.drops_left = plan.drops
     merchant.bonus_drops_left, merchant.bonus_drops_given, merchant.bonus_drops_until = 0, 0, None
+    if plan.key == TRIAL:
+        merchant.trial_ends = merchant.plan_ends  # kept: the next plan overwrites plan_ends
 
 
 def can_take_trial(merchant: Merchant) -> bool:
@@ -270,16 +272,17 @@ class PlanStart:
 
 
 def trial_extra_deadline(merchant: Merchant) -> datetime | None:
-    """Until when a shop on (or just off) the free trial gets the extra drops with a first plan.
-    None if it isn't on the trial (it has bought a plan since, or never took it)."""
-    if merchant.plan != TRIAL or merchant.plan_ends is None:
+    """Until when a shop that took the free trial gets the extra drops with a first Weekly,
+    Monthly or Bundle plan, whatever it bought in between (a Daily plan doesn't use the offer).
+    None if it never took the trial or has had the extra drops already."""
+    if merchant.trial_ends is None or merchant.trial_extra_at is not None:
         return None
-    return merchant.plan_ends + timedelta(days=TRIAL_EXTRA_DAYS)
+    return merchant.trial_ends + timedelta(days=TRIAL_EXTRA_DAYS)
 
 
 def trial_extra_due(merchant: Merchant, plan: Plan, at: datetime) -> int:
-    """The extra drops a plan starting now comes with: TRIAL_EXTRA_DROPS for a shop whose
-    current plan is the free trial, buying a Weekly, Monthly or Bundle plan by the deadline."""
+    """The extra drops a plan starting now comes with: TRIAL_EXTRA_DROPS for a shop that took
+    the free trial, buying its first Weekly, Monthly or Bundle plan by the deadline."""
     deadline = trial_extra_deadline(merchant)
     if deadline is None or plan.period not in TRIAL_EXTRA_PERIODS or at > deadline:
         return 0
@@ -335,6 +338,7 @@ def start_or_queue(merchant: Merchant, request: PlanRequest, at: datetime) -> Pl
     start = _start(merchant, plan.key, at, thank_you=lapsed_in_grace)
     if extra:
         merchant.drops_left = (merchant.drops_left or 0) + extra
+        merchant.trial_extra_at = at
         start = PlanStart(start.plan, False, start.starts, start.ends, start.bonus, extra)
     return start
 

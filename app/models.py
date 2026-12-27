@@ -240,6 +240,11 @@ class Merchant(Base):
     # When the shop took the free trial (plans.TRIAL): once per shop, ever. While the shop is
     # PENDING with this set and nothing paid, it waits for review and the trial starts on approval.
     trial_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    # When the free trial ended (or ends), kept for good: plan_ends is overwritten by the next plan.
+    trial_ends: Mapped[datetime | None] = mapped_column(TZDateTime)
+    # When the shop got the extra drops for a first Weekly, Monthly or Bundle plan after the
+    # trial (plans.trial_extra_due): once per shop, ever.
+    trial_extra_at: Mapped[datetime | None] = mapped_column(TZDateTime)
 
 
 class PlanNotice(Base):

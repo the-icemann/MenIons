@@ -100,7 +100,9 @@ Buying a plan during the trial starts it at once and ends the trial. Its reminde
 
 **After the trial**: the shop's first Weekly, Monthly or Bundle plan, bought during the trial or within 7
 days of its end, comes with 3 extra drops on top (`plans.trial_extra_due`, `TRIAL_EXTRA_DROPS`,
-`TRIAL_EXTRA_DAYS`); a Daily plan doesn't. The reminders above carry the offer and its deadline. A
+`TRIAL_EXTRA_DAYS`); a Daily plan doesn't, and buying one first keeps the offer open. The shop keeps
+the trial's end (`merchant.trial_ends`) and when it got the extra drops (`merchant.trial_extra_at`,
+once ever), migration 0018: `plan_ends` is overwritten by the next plan. The reminders above carry the offer and its deadline. A
 delivery that fails while the shop is on the trial gets its drop back at once (no office review: the
 failure is marked reviewed, drop given back), so the shop gets a real second try.
 
