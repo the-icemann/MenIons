@@ -57,7 +57,7 @@
 <h2 id="shifts">Shifts</h2>
 <div class="panel scroll">
   {% if d.shifts %}
-  <table>
+  <table data-more="8">
     <thead><tr><th>Day</th><th>Shift</th><th>Started</th><th>Check-in</th><th>Ended</th><th class="num">Delivered</th><th class="num">Failed</th></tr></thead>
     <tbody>
     {% for row in d.shifts %}{% set s = row.shift %}
@@ -79,7 +79,7 @@
 <h2 id="deliveries">Deliveries <a class="btn small" href="/admin/orders?rider={{ r.id }}">All of {{ r.name }}'s →</a></h2>
 <div class="panel scroll">
   {% if d.deliveries %}
-  <table>
+  <table data-more="8">
     <thead><tr><th>Order</th><th>Shop</th><th>Status</th><th>Finished</th></tr></thead>
     <tbody>
     {% for o, closed, shop in d.deliveries %}
@@ -95,7 +95,7 @@
 <h2 id="bike-checks">Bike checks</h2>
 <div class="panel scroll">
   {% if bike_checks %}
-  <table>
+  <table data-more="8">
     <thead><tr><th>When</th><th>Bike</th><th>What</th><th class="num">Battery</th><th>Photos</th></tr></thead>
     <tbody>
     {% for b in bike_checks %}
@@ -112,7 +112,7 @@
 <h2 id="activity">Activity</h2>
 <div class="panel scroll">
   {% if d.events %}
-  <table>
+  <table data-more="8">
     <thead><tr><th>When</th><th>What</th><th>By</th><th>Details</th></tr></thead>
     <tbody>
     {% for e in d.events %}

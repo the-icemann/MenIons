@@ -30,7 +30,11 @@
 
   /* Layout: a full-height dark sidebar and a roomy, centred content column. minmax(0, 1fr) lets the
      column shrink below its widest table, so wide tables scroll inside their panel, never the page. */
-  html, body { overflow-x: hidden; }
+  /* Only the page (html) may hide sideways overflow. overflow-x: hidden on body made body its own
+     scroll box, and position: sticky then stuck to it: the sidebar scrolled away and seemed to end
+     partway down long pages. clip hides the same overflow without making a scroll box. */
+  html { overflow-x: hidden; }
+  body { overflow-x: clip; }
   .shell { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
   .topbar { display: none; }
   nav.side { color: var(--side-ink); padding: 24px 14px; position: sticky; top: 0; height: 100vh;
@@ -193,8 +197,11 @@
     h2 { margin-top: 30px; }
     .panel { padding: 16px; }
     .panel.scroll, .panel.table { padding: 4px; }
-    .grid { gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .stat .value { font-size: 22px; overflow-wrap: anywhere; }
+    /* Tiles take as many columns as fit at 150px, so long figures never squeeze into half a phone. */
+    .grid { gap: 12px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+    .panel.stat { padding: 14px 16px; }
+    .stat .value { font-size: clamp(18px, 5.4vw, 22px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat .label { font-size: 11px; }
     th, td { padding: 11px 12px; }
     table.stack thead { display: none; }
     table.stack tr { display: block; padding: 12px 8px; border-bottom: 1px solid var(--line-soft); }
@@ -216,7 +223,7 @@
     .map { height: 260px; }
     .leaflet-control-attribution { font-size: 9px; }
   }
-  @media (max-width: 380px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 340px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 
   /* --- Connected pages: section badges, flags on list rows, jump links, the attention block --- */
   .badge.soft { background: var(--warn-soft); color: var(--warn); }
@@ -229,7 +236,9 @@
   .btn .n { margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 700; }
   .btn.small { padding: 5px 12px; font-size: 13px; }
   h2 .btn.small { margin-left: 10px; vertical-align: middle; }
-  td.states { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  /* The pills wrap inside the cell; the cell itself stays a table cell, so it lines up with its row. */
+  td.states .pill, td.states .flag { margin: 0 6px 6px 0; }
+  td.states { padding-bottom: 8px; }
   td.states a.pill:hover { text-decoration: none; filter: brightness(.95); }
   a.flag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px 3px 8px; border-radius: 999px; font-size: 12px;
            font-weight: 600; color: var(--warn); background: var(--warn-soft); white-space: nowrap; max-width: 220px;
@@ -264,12 +273,19 @@
   .alert.leaving { animation: leave .35s ease forwards; }
   @keyframes leave { to { opacity: 0; transform: translateX(24px); height: 0; padding-top: 0; padding-bottom: 0; margin: 0; border-width: 0; } }
   figcaption { margin-top: 6px; }
+  .tel { white-space: nowrap; }  /* a phone number never breaks across lines */
+  tr.more-hidden { display: none !important; }
+  .more { display: block; width: 100%; margin: 4px 0 0; padding: 12px; border: 0; border-top: 1px solid var(--line-soft);
+          background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+          border-radius: 0 0 10px 10px; }
+  .more:hover { background: var(--accent-soft); }
 
   /* --- Life: pages ease in, panels rise one after the other, buttons answer, toasts slide --- */
   main > * { animation: rise .35s ease both; }
   main > *:nth-child(2) { animation-delay: .03s; } main > *:nth-child(3) { animation-delay: .06s; }
   main > *:nth-child(4) { animation-delay: .09s; } main > *:nth-child(n+5) { animation-delay: .12s; }
-  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  /* Movement only, never opacity: a browser slow to run it still shows the page. */
+  @keyframes rise { from { transform: translateY(6px); } }
   .panel.stat { transition: transform .15s, box-shadow .15s; }
   .panel.stat:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(16,24,20,.07); }
   .btn { transition: transform .08s, filter .15s, box-shadow .15s, background .15s; }
@@ -296,7 +312,26 @@
   @media (max-width: 900px) {
     nav.jump { top: 62px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: -4px -14px 16px; padding: 8px 14px; }
     nav.jump a { white-space: nowrap; flex: none; }
-    td.states { display: block; }
+    /* Lists become cards on phones: each row a block, each cell labelled from its column. */
+    table.rows thead { display: none; }
+    table.rows, table.rows tbody { display: block; }
+    table.rows tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 14px;
+                    padding: 14px 12px; border-bottom: 1px solid var(--line-soft); }
+    table.rows tr:last-child { border-bottom: 0; }
+    table.rows td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+    table.rows td:first-child, table.rows td.states { grid-column: 1 / -1; }
+    table.rows td:first-child { font-weight: 600; font-size: 15px; }
+    table.rows td.states { padding: 2px 0 0; }
+    table.rows td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px;
+                                        font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+    table.rows tbody tr[data-href]:hover td { background: none; }
+    table.rows tbody tr[data-href]:active { background: var(--accent-soft); }
+    .panel.scroll:has(> table.rows) { overflow-x: visible; }
+    /* Other tables keep readable columns and scroll sideways inside their panel, rather than
+       squeezing dates and numbers onto three lines. */
+    .panel.scroll > table:not(.rows) { min-width: 600px; }
+    .panel.scroll > table:not(.rows) td.small, .panel.scroll > table:not(.rows) td.num,
+    .panel.scroll > table:not(.rows) td:first-child { white-space: nowrap; }
     .toasts { right: 12px; left: 12px; bottom: 12px; max-width: none; }
   }
 </style>
@@ -455,13 +490,30 @@
       if (e.metaKey || e.ctrlKey) window.open(row.dataset.href, "_blank"); else location.href = row.dataset.href;
     });
 
-    // Quick filter over a table's rows; "/" jumps to it.
+    // Long tables show their first rows and a "Show all" button (data-more="N"), so a shop's page
+    // with hundreds of receipts stays short. Without JavaScript every row shows.
+    document.querySelectorAll("table[data-more]").forEach(function (table) {
+      var keep = parseInt(table.dataset.more, 10) || 10, rows = table.querySelectorAll("tbody > tr");
+      if (rows.length <= keep + 2) return;  // hiding one or two rows helps nobody
+      for (var i = keep; i < rows.length; i++) rows[i].classList.add("more-hidden");
+      var btn = document.createElement("button");
+      btn.type = "button"; btn.className = "more"; btn.textContent = "Show all " + rows.length + " ↓";
+      btn.addEventListener("click", function () {
+        table.querySelectorAll("tr.more-hidden").forEach(function (tr) { tr.classList.remove("more-hidden"); });
+        btn.remove();
+      });
+      table.after(btn);
+      table.moreButton = btn;
+    });
+
+    // Quick filter over a table's rows; "/" jumps to it. It searches every row, shown or not.
     document.querySelectorAll("[data-filter]").forEach(function (input) {
       var table = document.querySelector(input.dataset.filter);
       if (!table) return;
       var empty = table.parentNode.querySelector("[data-empty]");
       input.addEventListener("input", function () {
         var q = input.value.trim().toLowerCase(), shown = 0;
+        if (q && table.moreButton) table.moreButton.click();
         table.querySelectorAll("tbody tr").forEach(function (tr) {
           var hit = !q || tr.textContent.toLowerCase().indexOf(q) !== -1;
           tr.hidden = !hit; if (hit) shown++;

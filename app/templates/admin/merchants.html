@@ -10,12 +10,12 @@
 <div class="toolbar"><input type="search" data-filter="#shops" placeholder="Filter by shop, owner or phone…  ( / )" aria-label="Filter the shops"></div>
 <div class="panel scroll">
   {% if rows %}
-  <table id="shops" class="rows">
+  <table id="shops" class="rows" data-more="30">
     <thead><tr><th>Shop</th><th>Where it stands</th><th>Plan</th><th class="num">Drops left</th><th>Plan ends</th><th class="num">Paid in total</th><th>Joined</th></tr></thead>
     <tbody>
     {% for m in rows %}{% set href = "/admin/merchants/" ~ m.id %}
       <tr data-href="{{ href }}">
-        <td><a href="{{ href }}">{{ m.shop_name }}</a><div class="small muted">{{ m.owner_name }} · {{ m.phone | phone }}{% if not m.id_number %} · <span class="pill warn">no ID</span>{% endif %}</div></td>
+        <td><a href="{{ href }}">{{ m.shop_name }}</a><div class="small muted">{{ m.owner_name }} · <span class="tel">{{ m.phone | phone }}</span>{% if not m.id_number %} · <span class="pill warn">no ID</span>{% endif %}</div></td>
         <td class="states">
           {% if m.id in claimed %}<a class="pill bad" href="{{ href }}">payment to confirm</a>
           {% elif m.status == "PENDING" and (m.held_request_id or m.trial_at) %}<a class="pill warn" href="/admin/approvals#shops">waiting for review{{ " · free trial" if not m.held_request_id }}</a>
@@ -25,11 +25,11 @@
           {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ {'REJECTED': 'turned down'}.get(m.status, m.status.lower()) }}</span>{% endif %}
           {% set f = flags.get(m.id) %}{% include "_flag.html" %}
         </td>
-        <td>{{ m.plan.replace('_', ' ').title() if m.plan else "-" }}</td>
-        <td class="num">{{ m.drops_left if m.drops_left is not none else "-" }}{% if m.bonus_drops_left %} <span class="small muted">+{{ m.bonus_drops_left }} 🎁</span>{% endif %}</td>
-        <td class="small">{{ m.plan_ends | when }}</td>
-        <td class="num">{{ paid.get(m.id, 0) | ugx }}</td>
-        <td class="small">{{ m.created_at | day }}</td>
+        <td data-label="Plan">{{ m.plan.replace('_', ' ').title() if m.plan else "-" }}</td>
+        <td data-label="Drops left" class="num">{{ m.drops_left if m.drops_left is not none else "-" }}{% if m.bonus_drops_left %} <span class="small muted">+{{ m.bonus_drops_left }} 🎁</span>{% endif %}</td>
+        <td data-label="Plan ends" class="small">{{ m.plan_ends | when }}</td>
+        <td data-label="Paid in total" class="num">{{ paid.get(m.id, 0) | ugx }}</td>
+        <td data-label="Joined" class="small">{{ m.created_at | day }}</td>
       </tr>
     {% endfor %}
     </tbody>

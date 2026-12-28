@@ -184,7 +184,7 @@
 <h2 id="payments">Plan history and payments</h2>
 <div class="panel scroll">
   {% if d.requests %}
-  <table>
+  <table data-more="8">
     <thead><tr><th>Reference</th><th>Plan</th><th class="num">Amount</th><th>Status</th><th>Paid with</th><th>Paid</th><th>Plan started</th></tr></thead>
     <tbody>
     {% for r, how in d.requests %}
@@ -207,7 +207,7 @@
 {% if d.deposits %}
 <h2>Mobile Money attempts (pawaPay)</h2>
 <div class="panel scroll">
-  <table>
+  <table data-more="8">
     <thead><tr><th>When</th><th>From</th><th class="num">Amount</th><th>Status</th><th>Transaction</th></tr></thead>
     <tbody>
     {% for x in d.deposits %}
@@ -223,7 +223,7 @@
 {% if d.refunds %}
 <h2>Refunds</h2>
 <div class="panel scroll">
-  <table>
+  <table data-more="8">
     <thead><tr><th>When</th><th class="num">Amount</th><th>How</th><th>Status</th><th>Reason</th><th>By</th></tr></thead>
     <tbody>
     {% for x in d.refunds %}
@@ -239,7 +239,7 @@
 <h2 id="receipts">Receipts ({{ d.receipts | length }})</h2>
 <div class="panel scroll">
   {% if d.receipts %}
-  <table>
+  <table data-more="8">
     <thead><tr><th>Number</th><th>Type</th><th class="num">Amount</th><th>EFRIS FDN</th><th>Issued</th><th>Sent</th></tr></thead>
     <tbody>
     {% for x in d.receipts %}
@@ -255,7 +255,7 @@
 {% if d.orders %}
 <h2 id="deliveries">Latest deliveries {% if total_orders > d.orders | length %}<a class="btn small" href="/admin/orders?shop={{ m.id }}">All {{ total_orders }} →</a>{% endif %}</h2>
 <div class="panel scroll">
-  <table>
+  <table data-more="8">
     <thead><tr><th>Order</th><th>Status</th><th>Package</th><th>Booked</th></tr></thead>
     <tbody>
     {% for o in d.orders %}
