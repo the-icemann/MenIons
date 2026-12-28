@@ -37,6 +37,8 @@ os.environ.update(
     PAWAPAY_CALLBACK_TOKEN="",
     DATA_RETENTION_DAYS="90",
     PRIVACY_CONTACT="",
+    # Most tests use own-bike riders as a shortcut; test_company_bikes_only.py runs with it off.
+    OWN_BIKES_ALLOWED="true",
 )
 
 from alembic import command  # noqa: E402

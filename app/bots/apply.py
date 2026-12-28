@@ -1,5 +1,5 @@
-"""Applying to ride with Menions, on WhatsApp: privacy notice, name, permit, NIN, plate (or
-none: a company bike), photos of the permit and ID and a selfie, then submit. The office
+"""Applying to ride with Menions, on WhatsApp: privacy notice, name, permit, NIN, plate (only
+while own bikes are allowed, OWN_BIKES_ALLOWED; otherwise every rider rides a company bike), photos of the permit and ID and a selfie, then submit. The office
 reviews it (a link to app/riders.py's review page) and approves with /rider approve.
 
 Reached from the welcome a new number gets (app/bots/merchant.py handle_unknown).
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app import riders, shifts
 from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, step_of, text_of
+from app.config import get_settings
 from app.events import InboundEvent, MediaReceived
 from app.messaging import save_media
 from app.models import Conversation
@@ -59,7 +60,8 @@ def _summary(c: dict) -> str:
     return (
         "Please check:\n"
         f"Name: {c['name']}\nDriving permit: {c['permit']}\nNIN: {c['nin']}\n"
-        f"Number plate: {c.get('plate') or 'no own bike'}\nLives in: {c['home_area']}\n"
+        + (f"Number plate: {c.get('plate') or 'no own bike'}\n" if get_settings().own_bikes_allowed else "")
+        + f"Lives in: {c['home_area']}\n"
         f"Guarantor: {c['guarantor_name']}, {local_phone(c['guarantor_phone'])}\n"
         "Photos: permit ✅ ID ✅ selfie ✅ LC1 letter ✅"
     )
@@ -112,6 +114,10 @@ def handle(session: Session, event: InboundEvent, conversation: Conversation) ->
         nin = riders.clean(text)
         if not riders.NIN.match(nin):
             out.text(phone, "A NIN has 14 letters and digits, like CM90001234ABCD. Please type it again.")
+            return
+        if not get_settings().own_bikes_allowed:  # everyone rides one of our bikes
+            go(conversation, "app:home", nin=nin, plate=None)
+            out.text(phone, "Where do you *live*? Your village or zone and parish, like: Kisugu zone, Makindye.")
             return
         go(conversation, "app:plate", nin=nin)
         out.buttons(

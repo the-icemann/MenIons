@@ -12,7 +12,8 @@ motorbike. Every start asks for a GPS check-in through a one-time link (app/chec
 be near the office for a company bike; more links follow during the shift.
 
 Jobs go only to a rider on shift with something to ride: a company bike they have checked over and
-that isn't out for repair, or their own if the office allows it (Rider.own_bike).
+that isn't out for repair, or their own if own bikes are allowed (OWN_BIKES_ALLOWED, off for now)
+and the office allows it for this rider (Rider.own_bike): works_own_bike.
 
 Everything that happens is written to rider_events, the append-only activity trail.
 Nothing here commits or sends: messages are queued on the session's outbox.
@@ -562,12 +563,17 @@ def waiting_for_bike(session: Session, shift: Shift | None) -> bool:
     return logged(session, "bike_wait", rider, str(shift.id))
 
 
+def works_own_bike(rider: Rider) -> bool:
+    """May this rider work on their own motorbike? Only while own bikes are allowed at all."""
+    return get_settings().own_bikes_allowed and rider.own_bike
+
+
 def can_ride(session: Session, rider: Rider, shift: Shift | None) -> bool:
     """Do they have something safe to ride: the shift's bike, checked over and not out for
-    repair, or their own motorbike if the office allows it?"""
+    repair, or their own motorbike if that's allowed?"""
     if shift is not None and shift.bike_id:
         return received(session, shift) and session.get(Bike, shift.bike_id).repair_since is None
-    return rider.own_bike
+    return works_own_bike(rider)
 
 
 def hands_full(session: Session, rider: Rider) -> bool:

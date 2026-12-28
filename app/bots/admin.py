@@ -81,7 +81,7 @@ HELP = """*Admin commands*
 /startshift 0772123456: start a rider's rostered shift (with the bike) after the collection deadline
 /startshift 0772123456 EV-01: have them cover the shift running now on that bike
 /bike repair EV-01 what's wrong  /bike fixed EV-01: take a bike out of use, or back into it
-/rider ownbike 0772123456 on|off: let a rider work on their own motorbike
+/rider ownbike 0772123456 on|off: let a rider work on their own motorbike (only while OWN_BIKES_ALLOWED is on)
 /endshift 0772123456: end a rider's shift
 /merchants
 /suspend 0772123456  /activate 0772123456
@@ -444,7 +444,8 @@ def cmd_applications(session, admin, args, event):
 
 
 RIDER_ADD = (
-    "/rider add PHONE PERMIT-NO NIN PLATE Name  (e.g. /rider add 0772123456 DL1234567 CM90001234ABCD UFA123B Musa K)"
+    "/rider add PHONE PERMIT-NO NIN PLATE Name  (e.g. /rider add 0772123456 DL1234567 CM90001234ABCD UFA123B Musa K; "
+    "PLATE - for a rider with no motorbike of their own)"
 )
 RIDER_USAGE = "/rider approve PHONE  /rider reject PHONE reason  /rider add PHONE PERMIT-NO NIN PLATE Name  /rider remove PHONE  /rider ownbike PHONE on|off"
 
@@ -469,7 +470,8 @@ def _decide(session, admin, action, phone, args, event):
             f"✅ {rider.name} approved as a rider; documents recorded as checked by you.\n"
             f"Put them on the roster: /roster {local_phone(phone).replace(' ', '')} EV-01 A"
             + (f"\nOr let them use their own motorbike ({rider.plate}): "
-               f"/rider ownbike {local_phone(phone).replace(' ', '')} on" if rider.plate else "")
+               f"/rider ownbike {local_phone(phone).replace(' ', '')} on"
+               if rider.plate and get_settings().own_bikes_allowed else "")
         )
     return f"Application from {application.name} turned down; they were told why."
 
@@ -483,11 +485,12 @@ def cmd_rider(session, admin, args, event):
     if action == "add":
         _need(args, 6, RIDER_ADD)
         permit, nin, plate = (riders.clean(a) for a in args[2:5])
+        plate = None if plate in ("-", "NONE") else plate
         if not riders.PERMIT.match(permit):
             raise CommandError(f"{args[2]} doesn't look like a driving permit number. {RIDER_ADD}")
         if not riders.NIN.match(nin):
             raise CommandError(f"{args[3]} isn't a national ID number (NIN: 14 letters and digits). {RIDER_ADD}")
-        if not riders.PLATE.match(plate):
+        if plate is not None and not riders.PLATE.match(plate):
             raise CommandError(f"{args[4]} isn't a Ugandan number plate (starts with U, like UFA123B). {RIDER_ADD}")
         name = " ".join(args[5:])
         if rider is None:
@@ -497,16 +500,22 @@ def cmd_rider(session, admin, args, event):
             rider.name, rider.active = name, True
         rider.permit_number, rider.national_id, rider.plate = permit, nin, plate
         rider.documents_checked_at, rider.documents_checked_by = event.received_at, admin
-        rider.own_bike = True  # added with the plate of their own motorbike
+        # Added with the plate of their own motorbike: they may ride it, while own bikes are allowed.
+        rider.own_bike = plate is not None and get_settings().own_bikes_allowed
         session.flush()
         if rider.privacy_accepted_at is None:
             box(session).buttons(phone, rider_bot.privacy_notice(name), [("r:agree", "I agree")], optional=True)
-        else:
+        elif rider.own_bike:
             box(session).buttons(phone, f"You're registered as a Menions rider, {name}. 🛵", [("r:on", "Go on shift")],
                                  optional=True)  # fmt: skip
+        else:
+            box(session).text(phone, f"You're registered as a Menions rider, {name}. 🛵 The office will put you on "
+                                     "the roster with one of our bikes.", optional=True)  # fmt: skip
+        roster = "" if rider.own_bike else f"\nPut them on the roster: /roster {local_phone(phone).replace(' ', '')} EV-01 A"
         return (
-            f"Rider {name} ({local_phone(phone)}, {plate}) added; documents recorded as checked by you. "
-            "They get a welcome if they've messaged us in the last 24 hours; otherwise ask them to send *hi*."
+            f"Rider {name} ({local_phone(phone)}{', ' + plate if plate else ''}) added; documents recorded as checked "
+            "by you. They get a welcome if they've messaged us in the last 24 hours; otherwise ask them to send *hi*."
+            + roster
         )
     if action == "ownbike":
         if rider is None:
@@ -514,6 +523,11 @@ def cmd_rider(session, admin, args, event):
         if len(args) < 3 or args[2].lower() not in ("on", "off"):
             raise CommandError("usage: /rider ownbike PHONE on  or  /rider ownbike PHONE off")
         allow = args[2].lower() == "on"
+        if allow and not get_settings().own_bikes_allowed:
+            raise CommandError(
+                "Own motorbikes aren't allowed for now: every rider works on a company bike. "
+                "To change that, set OWN_BIKES_ALLOWED=true on Railway first."
+            )
         if allow and not rider.plate:
             raise CommandError(f"{rider.name} has no number plate recorded. Register it with {RIDER_ADD}")
         rider.own_bike = allow
@@ -713,7 +727,7 @@ def cmd_roster(session, admin, args, event):
         rider.bike_id = rider.rotation_group = None
         shifts.log(session, "roster_changed", event.received_at, rider=rider, actor="admin", actor_id=admin,
                    group=None)  # fmt: skip
-        after = " (can still work on their own motorbike)." if rider.own_bike else ", so no shifts or jobs."
+        after = " (can still work on their own motorbike)." if shifts.works_own_bike(rider) else ", so no shifts or jobs."
         return f"{rider.name} is off the roster{after}"
     _need(args, 3, "/roster PHONE BIKE A|B  or  /roster PHONE off")
     bike, group = _bike(session, args[1]), args[2].upper()
@@ -825,7 +839,7 @@ def cmd_startshift(session, admin, args, event):
         if started is None:
             if shifts.open_shift(session, rider) is not None:
                 return f"{rider.name} is already on shift."
-            if shifts.startable_slot(session, rider, at, force=True) is None and not rider.own_bike:
+            if shifts.startable_slot(session, rider, at, force=True) is None and not shifts.works_own_bike(rider):
                 raise CommandError(
                     f"{rider.name} isn't rostered now. Say which bike they take: "
                     f"/startshift {local_phone(rider.phone).replace(' ', '')} EV-01"
