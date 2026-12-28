@@ -8,8 +8,13 @@
 <h1>{{ r.name }}
   {% if not r.active %}<span class="pill bad">removed</span>{% elif r.on_shift %}<span class="pill ok">on shift</span>{% else %}<span class="pill">off shift</span>{% endif %}
 </h1>
+<nav class="jump" aria-label="On this page">
+  <a href="#details">Details</a><a href="#documents">Documents ({{ documents | length }})</a><a href="#shifts">Shifts</a>
+  <a href="#deliveries">Deliveries ({{ d.totals.delivered + d.totals.failed }})</a><a href="#bike-checks">Bike checks</a><a href="#activity">Activity</a>
+</nav>
+{% include "_attention.html" %}
 
-<div class="two">
+<div class="two" id="details">
   <div class="panel">
     <dl class="facts">
       <dt>WhatsApp</dt><dd><a href="https://wa.me/{{ r.phone.lstrip('+') }}" target="_blank" rel="noopener">{{ r.phone | phone }}</a></dd>
@@ -19,7 +24,8 @@
       <dt>Company bike</dt><dd>{{ d.bike.code if d.bike else "none" }}{% if d.bike and d.bike.spiro_id %} <span class="small muted">(Spiro {{ d.bike.spiro_id }})</span>{% endif %}</dd>
       <dt>Rotation group</dt><dd>{{ r.rotation_group or "not rostered" }}</dd>
       <dt>Lives in</dt><dd>{{ r.home_area or "-" }}</dd>
-      <dt>Guarantor</dt><dd>{{ r.guarantor_name or "-" }}{% if r.guarantor_phone %} · {{ r.guarantor_phone | phone }}{% endif %}</dd>
+      <dt>Guarantor</dt><dd>{{ r.guarantor_name or "-" }}{% if r.guarantor_phone %} · <a href="tel:{{ r.guarantor_phone }}">{{ r.guarantor_phone | phone }}</a>{% endif %}</dd>
+      <dt>Applied</dt><dd>{% if application %}<a href="/admin/applications/{{ application.id }}">{{ application.submitted_at | when }}</a>{% if application.decided_by %} <span class="small muted">· approved by {{ application.decided_by }}</span>{% endif %}{% else %}<span class="muted">added by the office (/rider add): no application</span>{% endif %}</dd>
       <dt>Documents</dt><dd>{{ ("checked " ~ (r.documents_checked_at | when) ~ " by " ~ r.documents_checked_by) if r.documents_checked_at else "not recorded" }}</dd>
     </dl>
   </div>
@@ -38,7 +44,17 @@
   <div class="panel stat"><div class="label">Late starts</div><div class="value">{{ d.totals.late }}</div></div>
 </div>
 
-<h2>Shifts</h2>
+<h2 id="documents">Documents <span class="small muted">sent with the application</span></h2>
+{% if documents %}
+<div class="photos">
+  {% for kind, label in documents %}
+  <figure><a href="/admin/applications/{{ application.id }}/photos/{{ kind }}" target="_blank"><img src="/admin/applications/{{ application.id }}/photos/{{ kind }}" alt="{{ label }} of {{ r.name }}" loading="lazy"></a>
+    <figcaption class="small muted">{{ label }}</figcaption></figure>
+  {% endfor %}
+</div>
+{% else %}<div class="panel"><p class="muted" style="margin:0">{% if application %}No photos kept with the application.{% else %}None: this rider was added by the office, which recorded checking the originals{% if r.documents_checked_by %} ({{ r.documents_checked_by }}){% endif %}.{% endif %}</p></div>{% endif %}
+
+<h2 id="shifts">Shifts</h2>
 <div class="panel scroll">
   {% if d.shifts %}
   <table>
@@ -60,7 +76,7 @@
   {% else %}<p class="muted" style="margin:0">No shifts yet.</p>{% endif %}
 </div>
 
-<h2>Deliveries</h2>
+<h2 id="deliveries">Deliveries <a class="btn small" href="/admin/orders?rider={{ r.id }}">All of {{ r.name }}'s →</a></h2>
 <div class="panel scroll">
   {% if d.deliveries %}
   <table>
@@ -76,7 +92,7 @@
   {% else %}<p class="muted" style="margin:0">No deliveries yet.</p>{% endif %}
 </div>
 
-<h2>Bike checks</h2>
+<h2 id="bike-checks">Bike checks</h2>
 <div class="panel scroll">
   {% if bike_checks %}
   <table>
@@ -93,7 +109,7 @@
   {% else %}<p class="muted" style="margin:0">None yet.</p>{% endif %}
 </div>
 
-<h2>Activity</h2>
+<h2 id="activity">Activity</h2>
 <div class="panel scroll">
   {% if d.events %}
   <table>

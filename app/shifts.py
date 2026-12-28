@@ -879,7 +879,8 @@ def _watch_bikes(session: Session, now: datetime) -> None:
                     optional=True,
                 )
                 notify_admins(session, f"⏱️ {rider.name} is still delivering {codes} after their shift. {label} is due "
-                                       f"back within {_hours(RETURN_LEEWAY)} of that delivery.")  # fmt: skip
+                                       f"back within {_hours(RETURN_LEEWAY)} of that delivery.",
+                              "delivering_after_shift", rider=rider, at=now)  # fmt: skip
                 log(session, "return_leeway", now, rider=rider, shift=shift, key=key, orders=busy)
             continue
         deadline = return_deadline(session, shift)
@@ -895,7 +896,8 @@ def _watch_bikes(session: Session, now: datetime) -> None:
                 optional=True,
             )
             notify_admins(
-                session, f"🛵 {rider.name} hasn't handed back {label} yet (due back {local_time(deadline)}).{still}"
+                session, f"🛵 {rider.name} hasn't handed back {label} yet (due back {local_time(deadline)}).{still}",
+                "bike_not_back", rider=rider, at=now,
             )
             log(session, "return_nudge", now, rider=rider, shift=shift, key=key)
         if late >= RETURN_CALL_AFTER and not logged(session, "return_call", rider, key):
@@ -909,10 +911,12 @@ def _watch_bikes(session: Session, now: datetime) -> None:
                 session,
                 f"📞 {label} is {int(late.total_seconds() // 60)} min late back. "
                 f"Call {rider.name} now: {local_phone(rider.phone)}.{guarantor}{still}",
+                "bike_late_back", rider=rider, at=now,
             )
             log(session, "return_call", now, rider=rider, shift=shift, key=key)
         if late >= MISSING_AFTER and not logged(session, "bike_missing", rider, key):
-            notify_admins(session, missing_report(session, shift, now) + (f"\n{still.strip()}" if still else ""))
+            notify_admins(session, missing_report(session, shift, now) + (f"\n{still.strip()}" if still else ""),
+                          "bike_missing", rider=rider, at=now)  # fmt: skip
             log(session, "bike_missing", now, rider=rider, shift=shift, key=key)
 
 
@@ -936,9 +940,15 @@ def cover_hint(code: str) -> str:
     return f"\nTo give the bike to another rider for this shift: /startshift THEIR-PHONE {code}" if code else ""
 
 
-def notify_admins(session: Session, text: str) -> None:
+def notify_admins(session: Session, text: str, kind: str | None = None, **about) -> None:
+    """Tell the admins on WhatsApp. With a kind (app/office.NOTICES), it's also kept on the
+    dashboard, tied to the rider, order or merchant given in `about`."""
     for phone in get_settings().admin_phone_list:
         outbox(session).text(phone, text)
+    if kind is not None:
+        from app import office
+
+        office.record(session, kind, text, **about)
 
 
 # --- The worker's watch, every 30 seconds ---------------------------------------------------------
@@ -970,6 +980,7 @@ def _watch_roster(session: Session, now: datetime) -> None:
                     f"ℹ️ {rider.name} is on the roster for the {slot.kind} shift ({local_time(slot.start)}-"
                     f"{local_time(slot.end)}) but already worked today, so we haven't asked them to come. "
                     "The shift has no rider yet." + cover_hint(bike_code(session, slot.bike_id)),
+                    "shift_no_rider", rider=rider, at=now,
                 )
                 log(session, "not_invited", now, rider=rider, bike_id=slot.bike_id, key=slot.key)
             continue
@@ -1011,6 +1022,7 @@ def _watch_roster(session: Session, now: datetime) -> None:
                 f"{local_time(deadline)}. Call them on {local_phone(rider.phone)}.\n"
                 f"To let them still take it: /startshift {local_phone(rider.phone).replace(' ', '')}"
                 + cover_hint(bike_code(session, slot.bike_id)),
+                "no_show", rider=rider, at=now,
             )
             log(session, "no_show", now, rider=rider, bike_id=slot.bike_id, key=slot.key)
 
@@ -1087,6 +1099,7 @@ def _ask_location(session: Session, rider: Rider, shift: Shift, ci: CheckIn | No
                 session,
                 f"📍 {rider.name} hasn't opened the location link sent at {local_time(ci.requested_at)}. "
                 f"Call them if you're worried: {local_phone(rider.phone)}.",
+                "location_missed", rider=rider, at=now,
             )
             log(session, "location_missed", now, rider=rider, shift=shift, key=str(ci.id))
     if now - (ci.done_at or ci.requested_at) < timedelta(minutes=every):

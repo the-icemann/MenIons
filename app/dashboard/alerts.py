@@ -5,10 +5,12 @@ behind a "show" toggle."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from app import office
 from app.bots.common import local_phone
 from app.models import AdminAlert
 
@@ -24,6 +26,7 @@ class Card:
     count: int = 1
     details: list[str] = field(default_factory=list)
     ids: list[int] = field(default_factory=list)  # the alerts folded into this card, to mark them handled
+    href: str = ""  # the page it is about: the delivery, the rider or the shop
 
 
 NOT_SENT = "Outside the 24-hour window: they haven't written to us in the last day, and no template is set up."
@@ -77,7 +80,7 @@ def _card(a: AdminAlert) -> Card:
     order = f"order {d['order_code']}" if d.get("order_code") else ""
 
     def card(tone: str, title: str, summary: str, subject: str = "", details: list[str] | None = None) -> Card:
-        return Card(kind, tone, title, summary, subject, a.at, details=details or [], ids=[a.id])
+        return Card(kind, tone, title, summary, subject, a.at, details=details or [], ids=[a.id], href=href(a))
 
     if kind == "message_not_sent":
         return card("warn", "WhatsApp message not sent",
@@ -155,10 +158,34 @@ def _card(a: AdminAlert) -> Card:
         return card("warn", f"Unknown pawaPay {kind.removeprefix('unknown_')}",
                     f"pawaPay told us about a transaction we didn't start (status {d.get('status') or '-'}).",
                     str(d.get("id") or "")[:13])  # fmt: skip
+    if kind in office.NOTICES:  # what the office was told on WhatsApp, word for word
+        title, tone, _ = office.NOTICES[kind]
+        text = str(d.get("text") or "")
+        first = re.sub(r"^\W+", "", text.split("\n", 1)[0])  # the emoji the WhatsApp text opens with
+        return card(tone, title, first[:220], order or str(d.get("rider") or ""),
+                    [text] if "\n" in text or len(first) > 220 else [])  # fmt: skip
     # Anything new: the kind as a title and the data, briefly.
     summary = " · ".join(f"{k.replace('_', ' ')}: {v}" for k, v in d.items() if k != "text")
     return card("warn", kind.replace("_", " ").capitalize(), summary[:160], _phone(d),
                 [d["text"]] if d.get("text") else [])  # fmt: skip
+
+
+def href(a: AdminAlert) -> str:
+    if a.order_id:
+        return f"/admin/orders/{a.order_id}"
+    if a.rider_id:
+        return f"/admin/riders/{a.rider_id}"
+    shop = (a.data or {}).get("merchant_id")
+    return f"/admin/merchants/{shop}" if shop else ""
+
+
+TONE_RANK = {"bad": 0, "warn": 1, "ok": 2}
+
+
+def worst(alerts: list[AdminAlert]) -> Card | None:
+    """For a list row: the most serious open alert (the newest of those), or None."""
+    found = [_card(a) for a in alerts]
+    return min(found, key=lambda c: (TONE_RANK.get(c.tone, 3), -c.at.timestamp())) if found else None
 
 
 def one(a: AdminAlert) -> Card:

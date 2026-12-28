@@ -4,20 +4,26 @@
 <h1>Merchants</h1>
 <div class="tabs">
   {% for key, label in [("", "All"), ("review", "Waiting for review"), ("ACTIVE", "Active"), ("PENDING", "Pending"), ("SUSPENDED", "Suspended"), ("REJECTED", "Turned down")] %}
-  <a href="/admin/merchants{{ '?status=' ~ key if key }}" class="{{ 'on' if status == key }}">{{ label }}</a>
+  <a href="/admin/merchants{{ '?status=' ~ key if key }}" class="{{ 'on' if status == key }}">{{ label }} <span class="n">{{ counts.get(key, 0) }}</span></a>
   {% endfor %}
 </div>
+<div class="toolbar"><input type="search" data-filter="#shops" placeholder="Filter by shop, owner or phone…  ( / )" aria-label="Filter the shops"></div>
 <div class="panel scroll">
   {% if rows %}
-  <table>
-    <thead><tr><th>Shop</th><th>Status</th><th>Plan</th><th class="num">Drops left</th><th>Plan ends</th><th class="num">Paid in total</th><th>Joined</th></tr></thead>
+  <table id="shops" class="rows">
+    <thead><tr><th>Shop</th><th>Where it stands</th><th>Plan</th><th class="num">Drops left</th><th>Plan ends</th><th class="num">Paid in total</th><th>Joined</th></tr></thead>
     <tbody>
-    {% for m in rows %}
-      <tr>
-        <td><a href="/admin/merchants/{{ m.id }}">{{ m.shop_name }}</a><div class="small muted">{{ m.owner_name }} · {{ m.phone | phone }}{% if not m.id_number %} · <span class="pill warn">no ID</span>{% endif %}</div></td>
-        <td>
-          {% if m.status == "PENDING" and (m.held_request_id or m.trial_at) %}<span class="pill warn">waiting for review{{ " · free trial" if not m.held_request_id }}</span>
-          {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ m.status.lower() }}</span>{% endif %}
+    {% for m in rows %}{% set href = "/admin/merchants/" ~ m.id %}
+      <tr data-href="{{ href }}">
+        <td><a href="{{ href }}">{{ m.shop_name }}</a><div class="small muted">{{ m.owner_name }} · {{ m.phone | phone }}{% if not m.id_number %} · <span class="pill warn">no ID</span>{% endif %}</div></td>
+        <td class="states">
+          {% if m.id in claimed %}<a class="pill bad" href="{{ href }}">payment to confirm</a>
+          {% elif m.status == "PENDING" and (m.held_request_id or m.trial_at) %}<a class="pill warn" href="/admin/approvals#shops">waiting for review{{ " · free trial" if not m.held_request_id }}</a>
+          {% elif m.id in unchosen %}<a class="pill warn" href="/admin/approvals#unchosen">no plan chosen</a>
+          {% elif m.status == "ACTIVE" and m.plan and (not m.plan_ends or m.plan_ends <= now) %}<span class="pill warn">plan ended</span>
+          {% elif m.status == "ACTIVE" and m.plan and not m.drops_left %}<span class="pill warn">no drops left</span>
+          {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ {'REJECTED': 'turned down'}.get(m.status, m.status.lower()) }}</span>{% endif %}
+          {% set f = flags.get(m.id) %}{% include "_flag.html" %}
         </td>
         <td>{{ m.plan.replace('_', ' ').title() if m.plan else "-" }}</td>
         <td class="num">{{ m.drops_left if m.drops_left is not none else "-" }}{% if m.bonus_drops_left %} <span class="small muted">+{{ m.bonus_drops_left }} 🎁</span>{% endif %}</td>
@@ -28,6 +34,7 @@
     {% endfor %}
     </tbody>
   </table>
+  <p class="muted small" data-empty hidden>No shop matches.</p>
   {% else %}<p class="muted" style="margin:0">No merchants here.</p>{% endif %}
 </div>
 {% endblock %}

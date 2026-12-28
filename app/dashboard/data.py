@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.orm import Session
 
-from app import plans, service_area
+from app import office, plans, service_area
 from app.billing import AUTO_PREFIX
 from app.clock import KAMPALA, kampala_date, kampala_day_bounds
 from app.models import (
@@ -150,7 +150,7 @@ class Overview:
 
 
 # Routine news (a rider arrived where expected): shown apart, so it never crowds out alerts.
-ROUTINE_ALERTS = ("rider_arrived", "parcel_back")
+ROUTINE_ALERTS = ("rider_arrived", "parcel_back", *office.ROUTINE)
 
 
 @dataclass
@@ -268,6 +268,21 @@ def merchants(session: Session, status: str | None = None) -> list[Merchant]:
     return list(session.execute(q.limit(500)).scalars())
 
 
+def claimed_shop_ids(session: Session) -> set[int]:
+    """Shops whose payment is waiting for us to confirm it."""
+    return set(session.execute(
+        select(PlanRequest.merchant_id).where(PlanRequest.status == PlanRequestStatus.PAYMENT_CLAIMED)
+    ).scalars())  # fmt: skip
+
+
+def merchant_tab_counts(session: Session) -> dict[str, int]:
+    """How many shops each tab of the list holds."""
+    live = ~Merchant.phone.startswith("removed-")
+    by = dict(session.execute(select(Merchant.status, func.count()).where(live).group_by(Merchant.status)).all())
+    review = session.execute(select(func.count()).select_from(Merchant).where(live, _waiting_for_review())).scalar_one()
+    return {"": sum(by.values()), "review": review, **{k: int(v) for k, v in by.items()}}
+
+
 def merchant_paid_totals(session: Session, ids: list[int]) -> dict[int, int]:
     if not ids:
         return {}
@@ -348,6 +363,32 @@ def riders(session: Session) -> list[Rider]:
             select(Rider).where(~Rider.phone.startswith("removed-")).order_by(Rider.on_shift.desc(), Rider.name)
         ).scalars()
     )
+
+
+def jobs_in_hand(session: Session, rider_ids: list[int]) -> dict[int, int]:
+    """Jobs each rider has accepted and not finished."""
+    if not rider_ids:
+        return {}
+    return dict(session.execute(
+        select(Order.rider_id, func.count(Order.id))
+        .where(Order.rider_id.in_(rider_ids), Order.status.in_((OrderStatus.ASSIGNED, OrderStatus.PICKED_UP)))
+        .group_by(Order.rider_id)
+    ).all())  # fmt: skip
+
+
+def bike_codes(session: Session) -> dict[int, str]:
+    return dict(session.execute(select(Bike.id, Bike.code)).all())
+
+
+def rider_application(session: Session, rider: Rider) -> RiderApplication | None:
+    """The application this rider was approved from (its documents and photos), if they applied
+    on WhatsApp. Riders added with /rider add have none."""
+    return session.execute(
+        select(RiderApplication)
+        .where(RiderApplication.phone == rider.phone, RiderApplication.status == ApplicationStatus.APPROVED)
+        .order_by(RiderApplication.id.desc())
+        .limit(1)
+    ).scalar()
 
 
 def delivered_counts(session: Session, rider_ids: list[int]) -> dict[int, int]:
@@ -556,7 +597,13 @@ class OrderRow:
 
 
 def orders_page(
-    session: Session, status: str = "", q: str = "", before: int | None = None, limit: int = 100
+    session: Session,
+    status: str = "",
+    q: str = "",
+    before: int | None = None,
+    limit: int = 100,
+    merchant_id: int | None = None,
+    rider_id: int | None = None,
 ) -> list[OrderRow]:
     query = (
         select(Order, Merchant.shop_name, Rider.name)
@@ -578,6 +625,10 @@ def orders_page(
         query = query.where(Order.status == status)
     if before:
         query = query.where(Order.id < before)
+    if merchant_id:
+        query = query.where(Order.merchant_id == merchant_id)
+    if rider_id:
+        query = query.where(Order.rider_id == rider_id)
     rows = session.execute(query).all()
     photos = dict(
         session.execute(

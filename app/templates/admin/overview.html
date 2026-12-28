@@ -53,7 +53,7 @@
 <div class="panel"><p class="muted" style="margin:0">No open alerts. 🎉</p></div>
 {% endif %}
 
-<h2>Riders arrived today{% if arrivals %} <span class="pill">{{ arrivals | length }}</span>{% endif %}</h2>
+<h2>Rider news today{% if arrivals %} <span class="pill">{{ arrivals | length }}</span>{% endif %}</h2>
 {% if arrivals %}
 <ul class="alerts">
   {% for a in arrivals %}
@@ -61,7 +61,7 @@
     <span class="dot" aria-hidden="true"></span>
     <div class="body">
       <div class="top">
-        <span class="title">{{ a.title }}</span>
+        <span class="title">{% if a.href %}<a href="{{ a.href }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</span>
         <time class="when" datetime="{{ a.at.isoformat() }}">{{ a.at | when }}</time>
       </div>
       {% if a.subject %}<div class="subject">{{ a.subject }}</div>{% endif %}

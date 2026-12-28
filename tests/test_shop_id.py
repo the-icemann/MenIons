@@ -1,8 +1,8 @@
 """The ID of the person behind a shop: asked at registration, and from shops from before."""
 
+from app import privacy
 from app.bots import shop_id
 from app.models import MerchantStatus
-from app import privacy
 from tests.conftest import T0, make_merchant
 from tests.test_bots import ADMIN, body, buttons, photo, rows, say, tap
 

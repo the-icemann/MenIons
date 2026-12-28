@@ -3,6 +3,7 @@
 {% block content %}
 <p class="small"><a href="/admin/orders">← Deliveries</a></p>
 <h1>{{ o.code }} <span class="pill {{ {'DELIVERED': 'ok', 'FAILED': 'bad', 'CANCELLED': ''}.get(o.status, 'warn') }}">{{ labels[o.status] }}</span></h1>
+{% include "_attention.html" %}
 
 {% if o.status == "BOOKED" and o.area_check == "review" and area %}
 <div class="panel" style="border-color: var(--warn); margin-bottom: 16px">

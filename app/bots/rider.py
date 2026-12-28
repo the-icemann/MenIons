@@ -201,7 +201,8 @@ def _hand_back(session: Session, event: InboundEvent, conversation: Conversation
         show_menu(session, conversation, rider)
         return
     why = dict(HAND_BACK_REASONS)[reason].lower()
-    effects.notify_admins(session, f"↩️ {rider.name} gave back {order.code}: {why}. It's been offered to other riders.")
+    effects.notify_admins(session, f"↩️ {rider.name} gave back {order.code}: {why}. It's been offered to other riders.",
+                          "job_given_back", rider=rider, order=order, at=event.received_at)  # fmt: skip
     show_menu(session, conversation, rider, f"OK, {order.code} is no longer yours."
               + (" Report the problem with the bike too." if reason == "bike" else ""))  # fmt: skip
     effects.run(session, side_effects, actor_phone=rider.phone)
@@ -447,7 +448,8 @@ def announce_start(session: Session, rider: Rider, started: shifts.Started, *, c
                                   "checked it. We'll message you the moment it's back.")  # fmt: skip
             shifts.notify_admins(session, f"⚠️ {rider.name} is starting their {shift.kind} shift but {bike} is "
                                           f"still with {by.name}, never handed back. Call {by.name}: "
-                                          f"{local_phone(by.phone)}.")  # fmt: skip
+                                          f"{local_phone(by.phone)}.", "bike_held_by_other", rider=by,
+                                 at=shift.started_at)  # fmt: skip
             shifts.log(session, "bike_wait", shift.started_at, rider=rider, shift=shift, key=str(shift.id),
                        held_by_shift_id=other.id)  # fmt: skip
         elif session.get(Bike, shift.bike_id).repair_since is not None:
@@ -455,7 +457,8 @@ def announce_start(session: Session, rider: Rider, started: shifts.Started, *, c
                                   "you another bike or message you when it's fixed.")  # fmt: skip
             shifts.notify_admins(session, f"🔧 {rider.name} is here for their {shift.kind} shift but {bike} is out for "
                                           f"repair.\n{_other_bike(rider, shift)}\n"
-                                          f"Or once it's fixed: /bike fixed {shifts.bike_code(session, shift.bike_id)}")  # fmt: skip
+                                          f"Or once it's fixed: /bike fixed {shifts.bike_code(session, shift.bike_id)}",
+                                 "bike_in_repair_rider_waiting", rider=rider, at=shift.started_at)  # fmt: skip
         else:
             out.buttons(rider.phone, shifts.bike_intro(session, shift),
                         [("r:bike_ok", "✅ Bike is fine"), ("r:bike_bad", "⚠️ Report a problem")])  # fmt: skip
@@ -531,6 +534,7 @@ def _cant_come(session: Session, conversation: Conversation, rider: Rider, at) -
             f"🚫 {rider.name} can't come for today's {slot.kind} shift ({shifts.local_time(slot.start)}-"
             f"{shifts.local_time(slot.end)}). Call them: {local_phone(rider.phone)}."
             + shifts.cover_hint(shifts.bike_code(session, slot.bike_id)),
+            "cant_come", rider=rider, at=at,
         )  # fmt: skip
     clear(conversation)
     box(session).buttons(
@@ -560,7 +564,8 @@ def _not_working(session: Session, event: InboundEvent, conversation: Conversati
         if shift.kind != shifts.EXTRA:
             bike = shifts.bike_label(session, shift.bike_id)
             shifts.notify_admins(session, f"⚠️ {rider.name} tapped *Not working* for their {shift.kind} shift"
-                                          + (f": {bike} has no rider." if bike else "."))  # fmt: skip
+                                          + (f": {bike} has no rider." if bike else "."),
+                                 "not_working", rider=rider, at=event.received_at)  # fmt: skip
     show_menu(session, conversation, rider, "OK, not counted as a shift. Tap *Go on shift* when you arrive.")
 
 
@@ -620,7 +625,8 @@ def _battery(session: Session, event: InboundEvent, conversation: Conversation, 
     bike_is_back(session, shift.bike_id, returned_by=rider.id)
     bike = shifts.bike_label(session, shift.bike_id)
     shifts.notify_admins(session, f"🔋 {bike} handed back by {rider.name} at {shifts.local_time(at)}: "
-                                  f"battery {raw}%, {len(photos)} photos.")  # fmt: skip
+                                  f"battery {raw}%, {len(photos)} photos.", "bike_handed_back", rider=rider,
+                         at=at)  # fmt: skip
     show_menu(session, conversation, rider, f"✅ {bike} handed back. ⚪ You're off shift. Thank you!")
 
 
@@ -687,6 +693,7 @@ def _bike_problem(session: Session, event: InboundEvent, conversation: Conversat
         + (f"Last handed back by {by}." if at_start else f"Call them: {local_phone(rider.phone)}.")
         + (f"\nJobs in progress: {', '.join(busy)}. To give one to someone else: /assign {busy[0]} PHONE" if busy else "")
         + "\nNo new jobs on it until they say it's safe to ride.",
+        "bike_problem", rider=rider, at=event.received_at,
     )
     go(conversation, "r:bike_safe")
     out.buttons(
@@ -706,7 +713,8 @@ def _bike_safe(session: Session, event: InboundEvent, conversation: Conversation
     label = shifts.bike_label(session, bike.id)
     if choice == "r:ride_ok":
         shifts.set_in_use(session, bike, event.received_at, actor="rider", rider=rider)
-        shifts.notify_admins(session, f"👍 {rider.name} says {label} is safe to ride and is carrying on.")
+        shifts.notify_admins(session, f"👍 {rider.name} says {label} is safe to ride and is carrying on.",
+                             "bike_safe_after_report", rider=rider, at=event.received_at)  # fmt: skip
         show_menu(session, conversation, rider, "👍 Noted. Ride carefully.")
         return
     shifts.notify_admins(
@@ -714,6 +722,7 @@ def _bike_safe(session: Session, event: InboundEvent, conversation: Conversation
         f"🔧 {label} is NOT safe to ride, says {rider.name}. It's out of use until /bike fixed {bike.code}.\n"
         f"Once it's back at the office: /bike back {bike.code}, then give {rider.name} another: "
         f"/startshift {local_phone(rider.phone).replace(' ', '')} BIKE",
+        "bike_unsafe", rider=rider, at=event.received_at,
     )
     show_menu(session, conversation, rider, "Don't ride it. The office will call you about the bike and any parcel you have.")
 
