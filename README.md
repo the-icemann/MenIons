@@ -16,7 +16,7 @@ the customer of an open order, or anyone else.
 
 | Who | What they can do |
 | --- | --- |
-| Anyone new (rider) | Apply to ride (*Ride with us*, or send *rider*): name, permit, NIN, plate or "no own bike", where they live, a guarantor (name and phone), photos of permit, ID and LC1 letter, a selfie. See [Rider shifts and bikes](#rider-shifts-and-bikes) |
+| Anyone new (rider) | Apply to ride (*Ride with us*, or send *rider*): name, permit, NIN, where they live, a guarantor (name and phone), photos of permit, ID and LC1 letter, a selfie. See [Rider shifts and bikes](#rider-shifts-and-bikes) |
 | Anyone new (shop) | Agree to the privacy notice and register a shop: name, owner, what they sell, daily volume, pickup pin and landmark. Then choose a plan |
 | Pending merchant | Pay for the plan: a PIN prompt on their phone (`PAYMENTS_PROVIDER=pawapay`), or Mobile Money sent by hand with a reference and *I've paid*. See [Plan payments and EFRIS](#plan-payments-and-efris) |
 | Merchant | Menu (opens by itself once paid): book a delivery, my orders, cancel an order, my plan, buy or renew, tax details (optional TIN), help. The customer is picked from recent customers, shared as a contact card (📎 → Contact), or typed |
@@ -143,7 +143,7 @@ and goes with `/forget` and the clean-up of shops turned down.
 ## Rider shifts and bikes
 
 ```
-applicant sends "rider" → privacy, name, permit, NIN, plate (or no own bike), home, guarantor, 4 photos → Submit
+applicant sends "rider" → privacy, name, permit, NIN, home, guarantor, 4 photos → Submit
   admins get a review link (/a/<id>?k=..., the photos and numbers) → /rider approve PHONE (or reject)
 office: /bike add EV-01 UFA123B SPIRO-ID, then /roster PHONE EV-01 A (and another rider on group B)
 an hour before the shift → message with "I'm at the office" / "I can't come"
@@ -155,9 +155,12 @@ every 2 hours, between jobs → a new location link; the office is told if it is
 
 - **The day** runs 07:00-21:00 (Kampala), split at 14:00 into a day and an evening shift. Each bike
   has a group A and a group B rider; A rides days for the first fortnight from `ROTATION_START`,
-  then they swap every 14 days. Riders not on the roster
-  get no shifts, unless the office lets them work on their own motorbike (`/rider ownbike PHONE on`):
-  then they tap *Go on shift* whenever they work (an *extra* shift).
+  then they swap every 14 days. Riders not on the roster get no shifts.
+- **Company bikes only, for now** (`OWN_BIKES_ALLOWED`, off): every rider works on one of our bikes,
+  which we can account for (handovers, bike photos, GPS check-ins, Spiro). Applicants aren't asked for
+  a plate, `/rider ownbike ... on` is refused, and a rider allowed an own bike before gets no jobs
+  until they're on the roster. With it on, the office can let a rider work on their own motorbike
+  (`/rider ownbike PHONE on`): they tap *Go on shift* whenever they work (an *extra* shift).
 - **Starting.** Only a button starts a shift, never a plain message. Rostered riders get a message an
   hour before (06:00 and 13:00). *I'm at the office* starts the shift, until the **collection
   deadline**: 08:30 for the day shift, 15:30 for the evening shift. Arriving after 07:00 / 14:00 is
@@ -413,6 +416,7 @@ git-ignored.
 | `SHIFT_IDLE_HOURS` | Close a shift after this long without activity (default 2) |
 | `SHIFT_LAST_OFFER_MINUTES` | No new offers this close to the end of a rostered shift (default 30) |
 | `MAX_JOBS_PER_RIDER` | The most jobs a rider may hold at once (default 3) |
+| `OWN_BIKES_ALLOWED` | Let the office allow riders on their own motorbike (default false: company bikes only) |
 | `JOB_UNACCEPTED_MINUTES`, `JOB_PICKUP_MINUTES`, `JOB_DELIVERY_MINUTES` | When the office is told a job isn't moving (default 15, 45, 90; 0: never) |
 | `SHIFT_LOCATION_MINUTES` | During a shift, ask for the rider's location this often (default 120, 0: never) |
 | `OFFICE_LOCATION`, `OFFICE_RADIUS_M` | The office's pin as `latitude,longitude`, and how near riders must be to check in (default empty: not compared; 300 m) |

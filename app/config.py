@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     shift_idle_hours: float = 2
     # No new job offers to a rostered rider this close to the end of their shift.
     shift_last_offer_minutes: int = 30
+    # Riders on their own motorbike (Rider.own_bike, /rider ownbike). Off: every rider works on a
+    # company bike, which we can account for (handovers, GPS, Spiro); own-bike riders get no jobs
+    # and applicants aren't asked for a plate. Turn on to let the office allow own bikes again.
+    own_bikes_allowed: bool = False
     # The most jobs a rider may hold at once (accepted and not finished). The office can give more.
     max_jobs_per_rider: int = 3
     # Jobs that aren't moving: minutes before the office is told (0: never). Waiting for a rider,

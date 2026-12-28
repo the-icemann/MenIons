@@ -58,7 +58,7 @@ def _my_order(session: Session, rider: Rider, raw_id: str) -> Order | None:
 def privacy_notice(name: str) -> str:
     return (
         f"Welcome to Menions, {name}! 🛵\n\n"
-        "Before your first job: we keep your name, phone number, driving permit, ID and number plate, "
+        "Before your first job: we keep your name, phone number, driving permit and ID, "
         "and the photos you send of parcels. Shops and customers see your name and number while you "
         "carry their parcel. On shift we also keep your shift times, photos of the bike you hand back, "
         "and your location each time you open a check-in link (never in the background). "
@@ -127,8 +127,8 @@ def _no_jobs_reason(session: Session, rider: Rider, at) -> str:
             return f"🛵 Waiting for {bike} to be handed back. We'll message you when it's here."
         if not shifts.received(session, shift):
             return f"🛵 Check {bike} over first: tap *Bike is fine* or *Report a problem*."
-    elif not rider.own_bike:
-        return "🛵 You have no bike for this shift, so no jobs yet. Please call the office."
+    elif not shifts.works_own_bike(rider):
+        return "🛵 Menions riders work on our bikes only, and you have none for this shift, so no jobs. Please call the office."
     if shifts.hands_full(session, rider):
         return (
             f"You have {shifts.jobs_in_progress(session, rider)} jobs, the most you can hold at once. "
@@ -734,7 +734,7 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
                 arrival_prompt(session, conversation, rider, slot)
                 return
             show_menu(session, conversation, rider, "👍 Thank you."
-                      + (" Go on shift to get job offers." if rider.own_bike
+                      + (" Go on shift to get job offers." if shifts.works_own_bike(rider)
                          else " " + _next_shift_text(session, rider, event.received_at)))  # fmt: skip
             return
         box(session).buttons(phone, privacy_notice(rider.name), [("r:agree", "I agree")])
@@ -760,7 +760,7 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
         if missed is not None:
             show_menu(session, conversation, rider, missed_text(session, missed, rider))
             return
-        if not rider.own_bike:
+        if not shifts.works_own_bike(rider):
             show_menu(session, conversation, rider, _next_shift_text(session, rider, at))
             return
         announce_start(session, rider, shifts.start_shift(session, rider, at, "button"), can_undo=False)
