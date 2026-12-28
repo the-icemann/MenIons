@@ -26,9 +26,15 @@ from app.whatsapp import templates
 from app.whatsapp.templates import Template
 
 
-def notify_admins(session: Session, text: str) -> None:
+def notify_admins(session: Session, text: str, kind: str | None = None, **about) -> None:
+    """Tell the admins on WhatsApp. With a kind (app/office.NOTICES), it's also kept on the
+    dashboard, tied to the rider, order or merchant given in `about`."""
     for phone in get_settings().admin_phone_list:
         box(session).text(phone, text)
+    if kind is not None:
+        from app import office
+
+        office.record(session, kind, text, **about)
 
 
 def job_buttons(order: Order) -> list[tuple[str, str]]:

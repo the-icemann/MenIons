@@ -6,6 +6,7 @@ from __future__ import annotations
 import html
 import logging
 import os
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -95,6 +96,7 @@ def install(app: FastAPI) -> None:
 def _render(request: Request, name: str, context: dict, status_code: int = 200) -> HTMLResponse:
     context.setdefault("company", get_settings().company_name)
     context.setdefault("todo_total", getattr(request.state, "todo_total", None))
+    context.setdefault("sections", getattr(request.state, "sections", {}))
     context.setdefault("msg", request.query_params.get("msg", "")[:200])
     signed = context.get("signed")
     context.setdefault("owner", signed is not None and auth.is_owner(signed.admin.email))
@@ -104,8 +106,26 @@ def _render(request: Request, name: str, context: dict, status_code: int = 200) 
 def _page(session: Session, request: Request) -> auth.Signed:
     signed = auth.require(session, request, utcnow())
     session.commit()  # keeps last_seen_at
-    request.state.todo_total = notifications.summary(session).total  # the badge on every page
+    summary = notifications.summary(session)
+    request.state.todo_total = summary.total  # the badge on every page
+    request.state.sections = notifications.sections(session, summary)  # and next to each menu entry
     return signed
+
+
+SUBJECT_PAGE = re.compile(r"^/admin/(riders|merchants|orders)/\d+$")
+
+
+def _attention(session: Session, signed: auth.Signed, back: str, **about) -> dict:
+    """What a profile page shows first: its open alerts, each with a Handled button that comes
+    back to this page."""
+    return {"attention": alerts.cards(notifications.open_about(session, **about)), "back": back,
+            "csrf": signed.session.csrf_token}  # fmt: skip
+
+
+def _row_alerts(session: Session, subject: str, ids: list[int]) -> dict[int, tuple[int, alerts.Card]]:
+    """For a list: each row's count of open alerts and the most serious one."""
+    found = notifications.open_by(session, subject, ids)
+    return {key: (len(rows), alerts.worst(rows)) for key, rows in found.items() if rows}
 
 
 def _form_guard(session: Session, request: Request, csrf: str) -> auth.Signed:
@@ -364,7 +384,8 @@ def notifications_count(request: Request, session: Session = Depends(get_session
     session.commit()
     if signed is None or signed.session.mfa_at is None:
         return JSONResponse({"signed_in": False}, status_code=401, headers=HEADERS)
-    return JSONResponse(notifications.as_json(notifications.summary(session)), headers=HEADERS)
+    summary = notifications.summary(session)
+    return JSONResponse(notifications.as_json(summary, notifications.sections(session, summary)), headers=HEADERS)
 
 
 @router.post("/notifications/done")
@@ -381,6 +402,8 @@ def notifications_done(
         activity.record(session, request, "alerts_handled", signed.admin.email, now, count=done)
     session.commit()
     msg = f"Marked {done} alert{'s' if done != 1 else ''} handled." if done else "Already handled."
+    if SUBJECT_PAGE.match(back):  # a profile page: back to it
+        return _back(back, msg)
     return _back("/admin" if back == "overview" else "/admin/notifications", msg)
 
 
@@ -406,9 +429,12 @@ def approvals(request: Request, session: Session = Depends(get_session)):
 def merchant_list(request: Request, status: str = "", session: Session = Depends(get_session)):
     signed = _page(session, request)
     rows = data.merchants(session, status or None)
+    ids = [m.id for m in rows]
     return _render(request, "merchants.html", {
         "signed": signed, "nav": "merchants", "rows": rows, "status": status,
-        "paid": data.merchant_paid_totals(session, [m.id for m in rows]),
+        "paid": data.merchant_paid_totals(session, ids), "flags": _row_alerts(session, "merchant", ids),
+        "claimed": data.claimed_shop_ids(session), "unchosen": {m.id for m in shops.registered_not_chosen(session)},
+        "counts": data.merchant_tab_counts(session), "now": utcnow(),
     })  # fmt: skip
 
 
@@ -439,6 +465,8 @@ def merchant_page(request: Request, merchant_id: int, session: Session = Depends
         "base": get_settings().public_base_url.rstrip("/"),
         "pickup_area": service_area.check(merchant.pickup_lat, merchant.pickup_lng)
         if merchant.pickup_lat is not None else None,
+        "paid_total": data.merchant_paid_totals(session, [merchant.id]).get(merchant.id, 0),
+        **_attention(session, signed, f"/admin/merchants/{merchant.id}", merchant_id=merchant.id),
     })  # fmt: skip
 
 
@@ -503,14 +531,21 @@ def order_list(
     status: str = "",
     q: str = "",
     before: int | None = Query(default=None),
+    shop: int | None = Query(default=None),
+    rider: int | None = Query(default=None),
     session: Session = Depends(get_session),
 ):
     signed = _page(session, request)
     status = status if status == "open" or status in set(OrderStatus) else ""
-    rows = data.orders_page(session, status, q.strip()[:40], before)
+    rows = data.orders_page(session, status, q.strip()[:40], before, merchant_id=shop, rider_id=rider)
+    about = session.get(Merchant, shop) if shop else None
+    who = session.get(Rider, rider) if rider else None
     return _render(request, "orders.html", {
         "signed": signed, "nav": "orders", "rows": rows, "status": status, "q": q.strip()[:40],
         "labels": STATUS_LABELS, "next": rows[-1].order.id if len(rows) == 100 else None,
+        "flags": _row_alerts(session, "order", [r.order.id for r in rows]),
+        "shop": about, "rider": who,
+        "keep": (f"&shop={about.id}" if about else "") + (f"&rider={who.id}" if who else ""),
     })  # fmt: skip
 
 
@@ -526,6 +561,7 @@ def order_page(request: Request, order_id: int, session: Session = Depends(get_s
         "arrival": orders.arrival(session, order) if order.status in (OrderStatus.PICKED_UP, failed) else None,
         "radius": parcels.ARRIVAL_RADIUS_M, "step_labels": parcels.STEP_LABELS,
         "next_steps": parcels.NEXT_STEPS.get(order.parcel_return or "", ()) if order.status == failed else (),
+        **_attention(session, signed, f"/admin/orders/{order.id}", order_id=order.id),
     })  # fmt: skip
 
 
@@ -800,6 +836,9 @@ def rider_list(request: Request, session: Session = Depends(get_session)):
     return _render(request, "riders.html", {
         "signed": signed, "nav": "riders", "rows": rows,
         "delivered": data.delivered_counts(session, ids), "last": data.last_check_ins(session, ids),
+        "flags": _row_alerts(session, "rider", ids), "busy": data.jobs_in_hand(session, ids),
+        "bikes": data.bike_codes(session),
+        "applications": len(data.applications(session)[0]),
     })  # fmt: skip
 
 
@@ -814,10 +853,15 @@ def rider_page(request: Request, rider_id: int, session: Session = Depends(get_s
         {"lat": c.lat, "lng": c.lng, "at": _when(c.done_at), "accuracy": c.accuracy_m}
         for c in d.check_ins if c.lat is not None
     ]  # fmt: skip
+    application = data.rider_application(session, rider)
     return _render(request, "rider.html", {
         "signed": signed, "nav": "riders", "d": d, "r": rider, "points": points,
         "bike_checks": data.bike_checks(session, rider),
         "exact_days": get_settings().checkin_exact_days,
+        "application": application,
+        "documents": [(kind, label) for kind, label in rider_apps.PHOTO_KINDS.items()
+                      if application is not None and (application.photos or {}).get(kind)],
+        **_attention(session, signed, f"/admin/riders/{rider.id}", rider_id=rider.id),
     })  # fmt: skip
 
 

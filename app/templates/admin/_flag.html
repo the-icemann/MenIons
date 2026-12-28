@@ -1,0 +1,2 @@
+{# A list row's open alerts: the most serious one, and how many. Needs: f (count, Card) or none, href. #}
+{% if f %}<a class="flag {{ f[1].tone }}" href="{{ href }}#attention" title="{{ f[1].summary }}">{{ f[1].title }}{% if f[0] > 1 %} <b>+{{ f[0] - 1 }}</b>{% endif %}</a>{% endif %}

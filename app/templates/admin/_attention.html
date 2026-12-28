@@ -1,0 +1,9 @@
+{# A profile's open alerts, first on the page. Needs: attention (alerts.Card list), csrf, back. #}
+{% if attention %}
+<section class="attention" id="attention" aria-labelledby="attention-h">
+  <h2 id="attention-h" style="margin-top:0">Needs attention here <span class="pill bad">{{ attention | length }}</span></h2>
+  <ul class="alerts">
+    {% for a in attention %}{% include "_alert_card.html" %}{% endfor %}
+  </ul>
+</section>
+{% endif %}

@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Integer, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import merchants as shops
@@ -25,6 +25,7 @@ from app.models import (
     AdminAlert,
     ApplicationStatus,
     Merchant,
+    Order,
     PlanRequest,
     PlanRequestStatus,
     RiderApplication,
@@ -93,6 +94,65 @@ def summary(session: Session) -> Summary:
     return Summary(queues, open_count, newest or 0)
 
 
+def _shop_id():
+    return AdminAlert.data["merchant_id"].astext.cast(Integer)
+
+
+def open_about(
+    session: Session, *, rider_id: int | None = None, order_id: int | None = None, merchant_id: int | None = None
+) -> list[AdminAlert]:
+    """The open alerts about one rider, delivery or shop (a shop's: its own and its deliveries')."""
+    q = open_alerts_query()
+    if rider_id is not None:
+        q = q.where(AdminAlert.rider_id == rider_id)
+    if order_id is not None:
+        q = q.where(AdminAlert.order_id == order_id)
+    if merchant_id is not None:
+        q = q.where(or_(_shop_id() == merchant_id,
+                        AdminAlert.order_id.in_(select(Order.id).where(Order.merchant_id == merchant_id))))  # fmt: skip
+    return list(session.execute(q.order_by(AdminAlert.id.desc()).limit(100)).scalars())
+
+
+def open_by(session: Session, subject: str, ids: list[int]) -> dict[int, list[AdminAlert]]:
+    """For a list page: the open alerts of each rider, order or shop on it, newest first."""
+    out: dict[int, list[AdminAlert]] = {}
+    if not ids:
+        return out
+    q = open_alerts_query().order_by(AdminAlert.id.desc())
+    if subject == "rider":
+        rows = [(a.rider_id, a) for a in session.execute(q.where(AdminAlert.rider_id.in_(ids))).scalars()]
+    elif subject == "order":
+        rows = [(a.order_id, a) for a in session.execute(q.where(AdminAlert.order_id.in_(ids))).scalars()]
+    else:
+        owner = dict(session.execute(select(Order.id, Order.merchant_id).where(Order.merchant_id.in_(ids))).all())
+        found = session.execute(q.where(or_(_shop_id().in_(ids), AdminAlert.order_id.in_(list(owner))))).scalars()
+        rows = [(owner.get(a.order_id) or int((a.data or {}).get("merchant_id") or 0), a) for a in found]
+    for key, a in rows:
+        out.setdefault(key, []).append(a)
+    return out
+
+
+def sections(session: Session, s: Summary) -> dict[str, int]:
+    """The badge next to each menu entry: what needs tackling there."""
+    by = {q.key: q.count for q in s.queues}
+    alerts = open_alerts_query().subquery()
+    riders, orders = session.execute(
+        select(func.count(alerts.c.rider_id), func.count(alerts.c.order_id))
+    ).one()  # fmt: skip
+    shops = session.execute(
+        select(func.count())
+        .select_from(alerts)
+        .where(alerts.c.data.has_key("merchant_id"), alerts.c.order_id.is_(None))
+    ).scalar_one()
+    return {
+        "approvals": sum(by[k] for k in ("payments", "area", "shops", "unchosen", "failed", "riders")),
+        "signups": by["signups"],
+        "orders": orders + by["area"] + by["failed"],
+        "merchants": shops + by["payments"] + by["shops"] + by["unchosen"],
+        "riders": riders + by["riders"],
+    }
+
+
 def open_alerts(session: Session, limit: int = 200) -> list[AdminAlert]:
     return list(session.execute(open_alerts_query().order_by(AdminAlert.id.desc()).limit(limit)).scalars())
 
@@ -120,9 +180,10 @@ def resolve(session: Session, ids: list[int], email: str, at: datetime) -> int:
     return result.rowcount or 0
 
 
-def as_json(s: Summary) -> dict:
+def as_json(s: Summary, by_section: dict[str, int] | None = None) -> dict:
     return {
         "total": s.total,
+        "sections": by_section or {},
         "alerts": s.open_alerts,
         "newest_alert_id": s.newest_alert_id,
         "queues": [

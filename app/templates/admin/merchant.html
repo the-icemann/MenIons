@@ -10,6 +10,20 @@
   {% elif not_chosen %}<span class="pill warn">registered · no plan chosen</span>
   {% else %}<span class="pill {{ {'ACTIVE': 'ok', 'SUSPENDED': 'bad', 'REJECTED': 'bad'}.get(m.status, '') }}">{{ m.status.lower() }}</span>{% endif %}
 </h1>
+{% set total_orders = d.order_counts.values() | sum %}
+<nav class="jump" aria-label="On this page">
+  <a href="#details">Details</a><a href="#photos">Photos ({{ m.sample_photos | length }})</a><a href="#plan">Plan</a>
+  <a href="#payments">Payments ({{ d.requests | length }})</a><a href="#receipts">Receipts ({{ d.receipts | length }})</a>
+  <a href="#deliveries">Deliveries ({{ total_orders }})</a>
+</nav>
+<div class="grid strip">
+  <div class="panel stat"><div class="label">Paid in total</div><div class="value" data-count="{{ paid_total }}">{{ paid_total | ugx }}</div><div class="sub">approved plan payments</div></div>
+  <div class="panel stat"><div class="label">Deliveries booked</div><div class="value" data-count="{{ total_orders }}">{{ total_orders }}</div>
+    <div class="sub">{{ d.order_counts.get('DELIVERED', 0) }} delivered · {{ d.order_counts.get('FAILED', 0) }} failed</div></div>
+  <div class="panel stat"><div class="label">With us since</div><div class="value" style="font-size:18px">{{ m.created_at | day }}</div>
+    <div class="sub">{{ ("reviewed " ~ (m.reviewed_at | day)) if m.reviewed_at else "not reviewed yet" }}</div></div>
+</div>
+{% include "_attention.html" %}
 
 {% if claimed %}
 <div class="panel" style="border-color: var(--warn); margin-bottom: 16px">
@@ -120,7 +134,7 @@
 <div class="flash">Turned down by {{ m.reviewed_by }} on {{ m.reviewed_at | when }}: {{ m.review_note }}</div>
 {% endif %}
 
-<div class="two">
+<div class="two" id="details">
   <div class="panel">
     <dl class="facts">
       <dt>Owner</dt><dd>{{ m.owner_name }}</dd>
@@ -146,7 +160,7 @@
   </div>
 </div>
 
-<h2>Product photos</h2>
+<h2 id="photos">Product photos <span class="small muted">sent when registering</span></h2>
 {% if m.sample_photos %}
 <div class="photos">
   {% for p in m.sample_photos %}
@@ -155,7 +169,7 @@
 </div>
 {% else %}<p class="muted">None sent{% if m.status == "ACTIVE" and not m.reviewed_at %} (registered before product photos were asked for){% endif %}.</p>{% endif %}
 
-<h2>Plan and drops</h2>
+<h2 id="plan">Plan and drops</h2>
 <div class="grid">
   <div class="panel stat"><div class="label">Current plan</div><div class="value" style="font-size:18px">{{ plan.name if plan else "None" }}</div>
     <div class="sub">{% if plan %}{{ "active" if plan_live else "ended" }} · {{ m.plan_starts | when }} → {{ m.plan_ends | when }}{% endif %}</div></div>
@@ -167,7 +181,7 @@
     <div class="sub">{{ d.order_counts.get('FAILED', 0) }} failed · {{ d.order_counts.get('CANCELLED', 0) }} cancelled</div></div>
 </div>
 
-<h2>Plan history and payments</h2>
+<h2 id="payments">Plan history and payments</h2>
 <div class="panel scroll">
   {% if d.requests %}
   <table>
@@ -222,7 +236,7 @@
 </div>
 {% endif %}
 
-<h2>Receipts ({{ d.receipts | length }})</h2>
+<h2 id="receipts">Receipts ({{ d.receipts | length }})</h2>
 <div class="panel scroll">
   {% if d.receipts %}
   <table>
@@ -239,7 +253,7 @@
 </div>
 
 {% if d.orders %}
-<h2>Latest deliveries</h2>
+<h2 id="deliveries">Latest deliveries {% if total_orders > d.orders | length %}<a class="btn small" href="/admin/orders?shop={{ m.id }}">All {{ total_orders }} →</a>{% endif %}</h2>
 <div class="panel scroll">
   <table>
     <thead><tr><th>Order</th><th>Status</th><th>Package</th><th>Booked</th></tr></thead>

@@ -2,23 +2,34 @@
 {% block title %}Riders{% endblock %}
 {% block content %}
 <h1>Riders</h1>
+{% set on = rows | selectattr("on_shift") | list | length %}
+<div class="grid strip">
+  <div class="panel stat"><div class="label">On shift now</div><div class="value" data-count="{{ on }}">{{ on }}</div><div class="sub">of {{ rows | selectattr("active") | list | length }} riders</div></div>
+  <div class="panel stat"><div class="label">Jobs in hand</div><div class="value" data-count="{{ busy.values() | sum }}">{{ busy.values() | sum }}</div><div class="sub">accepted, not finished</div></div>
+  <div class="panel stat"><div class="label">Need attention</div><div class="value" data-count="{{ flags | length }}">{{ flags | length }}</div><div class="sub">riders with an open alert</div></div>
+</div>
+<div class="toolbar"><input type="search" data-filter="#riders" placeholder="Filter by name, phone or bike…  ( / )" aria-label="Filter the riders">
+  <a class="btn small" href="/admin/approvals#riders">Applications{% if applications %} <span class="n">{{ applications }}</span>{% endif %}</a></div>
 <div class="panel scroll">
   {% if rows %}
-  <table>
-    <thead><tr><th>Rider</th><th>Now</th><th>Bike / group</th><th>Last check-in</th><th class="num">Delivered</th><th>Documents</th></tr></thead>
+  <table id="riders" class="rows">
+    <thead><tr><th>Rider</th><th>Now</th><th>Bike / group</th><th class="num">Jobs in hand</th><th>Last check-in</th><th class="num">Delivered</th><th>Documents</th></tr></thead>
     <tbody>
-    {% for r in rows %}{% set c = last.get(r.id) %}
-      <tr>
-        <td><a href="/admin/riders/{{ r.id }}">{{ r.name }}</a><div class="small muted">{{ r.phone | phone }}</div></td>
-        <td>{% if not r.active %}<span class="pill bad">removed</span>{% elif r.on_shift %}<span class="pill ok">on shift</span>{% else %}<span class="pill">off</span>{% endif %}</td>
-        <td class="small">{{ "bike #" ~ r.bike_id if r.bike_id else "own / none" }}{% if r.rotation_group %} · group {{ r.rotation_group }}{% endif %}</td>
-        <td class="small">{{ c.done_at | when if c else "never" }}</td>
+    {% for r in rows %}{% set c = last.get(r.id) %}{% set href = "/admin/riders/" ~ r.id %}
+      <tr data-href="{{ href }}">
+        <td><a href="{{ href }}">{{ r.name }}</a><div class="small muted">{{ r.phone | phone }}</div></td>
+        <td class="states">{% if not r.active %}<span class="pill bad">removed</span>{% elif r.on_shift %}<span class="pill ok live">on shift</span>{% else %}<span class="pill">off</span>{% endif %}
+          {% set f = flags.get(r.id) %}{% include "_flag.html" %}</td>
+        <td class="small">{{ bikes.get(r.bike_id, "bike #" ~ r.bike_id) if r.bike_id else "not rostered" }}{% if r.rotation_group %} · group {{ r.rotation_group }}{% endif %}</td>
+        <td class="num">{{ busy.get(r.id, 0) or "-" }}</td>
+        <td class="small"><time datetime="{{ c.done_at.isoformat() if c else '' }}">{{ c.done_at | when if c else "never" }}</time></td>
         <td class="num">{{ delivered.get(r.id, 0) }}</td>
         <td class="small">{{ "checked " ~ (r.documents_checked_at | day) if r.documents_checked_at else "not recorded" }}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  <p class="muted small" data-empty hidden>No rider matches.</p>
   {% else %}<p class="muted" style="margin:0">No riders yet.</p>{% endif %}
 </div>
 {% endblock %}

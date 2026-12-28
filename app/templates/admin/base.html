@@ -217,6 +217,88 @@
     .leaflet-control-attribution { font-size: 9px; }
   }
   @media (max-width: 380px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+  /* --- Connected pages: section badges, flags on list rows, jump links, the attention block --- */
+  .badge.soft { background: var(--warn-soft); color: var(--warn); }
+  nav.side a.on .badge.soft { background: rgba(255,255,255,.14); color: #fff; }
+  .badge.bump { animation: bump .5s ease; }
+  @keyframes bump { 30% { transform: scale(1.35); } 100% { transform: none; } }
+  .tabs a .n { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 6px; border-radius: 999px; font-size: 11.5px;
+               font-weight: 700; background: var(--line-soft); color: var(--muted); text-align: center; }
+  .tabs a.on .n { background: rgba(255,255,255,.18); color: inherit; }
+  .btn .n { margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 700; }
+  .btn.small { padding: 5px 12px; font-size: 13px; }
+  h2 .btn.small { margin-left: 10px; vertical-align: middle; }
+  td.states { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  td.states a.pill:hover { text-decoration: none; filter: brightness(.95); }
+  a.flag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px 3px 8px; border-radius: 999px; font-size: 12px;
+           font-weight: 600; color: var(--warn); background: var(--warn-soft); white-space: nowrap; max-width: 220px;
+           overflow: hidden; text-overflow: ellipsis; }
+  a.flag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  a.flag.bad { color: var(--bad); background: var(--bad-soft); }
+  a.flag.bad::before { animation: pulse 1.6s ease-in-out infinite; }
+  a.flag:hover { text-decoration: none; filter: brightness(.95); }
+  .pill.live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%;
+                       background: currentColor; vertical-align: 1px; animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
+  table.rows tbody tr[data-href] { cursor: pointer; transition: background .12s; }
+  table.rows tbody tr[data-href]:hover td { background: var(--accent-soft); }
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 14px; }
+  .toolbar input[type=search] { font: inherit; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line);
+                                background: var(--panel); color: var(--ink); width: min(420px, 100%); }
+  .toolbar input[type=search]:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  .strip { margin-bottom: 18px; }
+  nav.jump { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; flex-wrap: wrap; margin: -8px 0 20px; padding: 8px 0;
+             background: linear-gradient(var(--bg) 70%, transparent); }
+  nav.jump a { padding: 5px 12px; border-radius: 999px; font-size: 13px; color: var(--muted); border: 1px solid transparent; }
+  nav.jump a:hover { text-decoration: none; color: var(--ink); border-color: var(--line); background: var(--panel); }
+  nav.jump a.on { color: var(--accent); border-color: var(--accent-soft); background: var(--accent-soft); }
+  html { scroll-behavior: smooth; scroll-padding-top: 64px; }
+  h2:target, section:target > h2 { animation: glow 1.6s ease; }
+  @keyframes glow { 0%, 40% { color: var(--accent); } }
+  .attention { margin: 0 0 26px; padding: 18px; border-radius: var(--radius); background: var(--bad-soft);
+               border: 1px solid transparent; }
+  .attention .alert { box-shadow: none; }
+  .alert .title a { color: inherit; }
+  .alert .title a:hover { color: var(--accent); }
+  .alert.leaving { animation: leave .35s ease forwards; }
+  @keyframes leave { to { opacity: 0; transform: translateX(24px); height: 0; padding-top: 0; padding-bottom: 0; margin: 0; border-width: 0; } }
+  figcaption { margin-top: 6px; }
+
+  /* --- Life: pages ease in, panels rise one after the other, buttons answer, toasts slide --- */
+  main > * { animation: rise .35s ease both; }
+  main > *:nth-child(2) { animation-delay: .03s; } main > *:nth-child(3) { animation-delay: .06s; }
+  main > *:nth-child(4) { animation-delay: .09s; } main > *:nth-child(n+5) { animation-delay: .12s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  .panel.stat { transition: transform .15s, box-shadow .15s; }
+  .panel.stat:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(16,24,20,.07); }
+  .btn { transition: transform .08s, filter .15s, box-shadow .15s, background .15s; }
+  .btn:active { transform: scale(.97); }
+  .btn.busy { position: relative; color: transparent !important; pointer-events: none; }
+  .btn.busy::after { content: ""; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%;
+                     border: 2px solid var(--muted); border-top-color: transparent; animation: spin .7s linear infinite; }
+  .btn.primary.busy::after { border-color: var(--accent-ink); border-top-color: transparent; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .photos img, .thumbs img { transition: transform .2s, box-shadow .2s; }
+  .photos a:hover img, .thumbs a:hover img { transform: scale(1.03); box-shadow: 0 8px 22px rgba(0,0,0,.15); }
+  .toasts { position: fixed; right: 20px; bottom: 20px; z-index: 60; display: flex; flex-direction: column; gap: 10px;
+            max-width: min(420px, calc(100vw - 40px)); }
+  .toast { display: flex; gap: 12px; align-items: flex-start; background: var(--ink); color: var(--bg); padding: 14px 16px;
+           border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.25); animation: toast-in .3s ease; font-size: 14px; }
+  .toast.out { animation: toast-out .3s ease forwards; }
+  .toast a { color: #7fe0b0; font-weight: 600; }
+  .toast button { margin-left: auto; background: none; border: 0; color: inherit; opacity: .6; cursor: pointer; font-size: 18px; line-height: 1; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(12px); } }
+  @keyframes toast-out { to { opacity: 0; transform: translateY(12px); } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+  @media (max-width: 900px) {
+    nav.jump { top: 62px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: -4px -14px 16px; padding: 8px 14px; }
+    nav.jump a { white-space: nowrap; flex: none; }
+    td.states { display: block; }
+    .toasts { right: 12px; left: 12px; bottom: 12px; max-width: none; }
+  }
 </style>
 {% block head %}{% endblock %}
 </head>
@@ -241,11 +323,11 @@
     <a href="/admin" class="{{ 'on' if nav == 'overview' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/></svg><span>Overview</span></a>
     <a href="/admin/notifications" class="{{ 'on' if nav == 'notifications' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 003.4 0"/></svg><span>Needs tackling</span><span class="badge" data-todo{% if not todo_total %} hidden{% endif %}>{{ todo_total or 0 }}</span></a>
     <div class="group">Operations</div>
-    <a href="/admin/approvals" class="{{ 'on' if nav == 'approvals' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg><span>Approvals</span></a>
-    <a href="/admin/signups" class="{{ 'on' if nav == 'signups' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0114 0M19 8v6M16 11h6"/></svg><span>Sign-ups</span></a>
-    <a href="/admin/orders" class="{{ 'on' if nav == 'orders' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span>Deliveries</span></a>
-    <a href="/admin/merchants" class="{{ 'on' if nav == 'merchants' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9M3 9h18M3 9v11h18V9M9 20v-6h6v6"/></svg><span>Merchants</span></a>
-    <a href="/admin/riders" class="{{ 'on' if nav == 'riders' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-7h5l3 7M10 10l-2-4H5"/></svg><span>Riders</span></a>
+    <a href="/admin/approvals" class="{{ 'on' if nav == 'approvals' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg><span>Approvals</span><span class="badge soft" data-section="approvals"{% if not sections.get("approvals") %} hidden{% endif %}>{{ sections.get("approvals", 0) }}</span></a>
+    <a href="/admin/signups" class="{{ 'on' if nav == 'signups' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0114 0M19 8v6M16 11h6"/></svg><span>Sign-ups</span><span class="badge soft" data-section="signups"{% if not sections.get("signups") %} hidden{% endif %}>{{ sections.get("signups", 0) }}</span></a>
+    <a href="/admin/orders" class="{{ 'on' if nav == 'orders' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span>Deliveries</span><span class="badge soft" data-section="orders"{% if not sections.get("orders") %} hidden{% endif %}>{{ sections.get("orders", 0) }}</span></a>
+    <a href="/admin/merchants" class="{{ 'on' if nav == 'merchants' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9M3 9h18M3 9v11h18V9M9 20v-6h6v6"/></svg><span>Merchants</span><span class="badge soft" data-section="merchants"{% if not sections.get("merchants") %} hidden{% endif %}>{{ sections.get("merchants", 0) }}</span></a>
+    <a href="/admin/riders" class="{{ 'on' if nav == 'riders' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-7h5l3 7M10 10l-2-4H5"/></svg><span>Riders</span><span class="badge soft" data-section="riders"{% if not sections.get("riders") %} hidden{% endif %}>{{ sections.get("riders", 0) }}</span></a>
     <a href="/admin/map" class="{{ 'on' if nav == 'map' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 1114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Live map</span></a>
     <div class="group">Money &amp; chats</div>
     <a href="/admin/payments" class="{{ 'on' if nav == 'payments' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M2.5 10h19M6.5 15h4"/></svg><span>Payments</span></a>
@@ -285,10 +367,19 @@
     var badges = document.querySelectorAll("[data-todo]"), title = document.title.replace(/^\(\d+\) /, "");
     var state = document.querySelector("[data-notify-state]"), enable = document.querySelector("[data-notify-enable]");
     var onPage = location.pathname === "/admin/notifications", stopped = false;
-    function show(total) {
-      badges.forEach(function (b) { b.textContent = total; b.hidden = !total; });
-      document.title = (total ? "(" + total + ") " : "") + title;
+    function set(b, n) {
+      var before = parseInt(b.textContent, 10) || 0;
+      b.textContent = n; b.hidden = !n;
+      if (n > before) { b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump"); }
     }
+    function show(total, sections) {
+      badges.forEach(function (b) { set(b, total); });
+      document.title = (total ? "(" + total + ") " : "") + title;
+      document.querySelectorAll("[data-section]").forEach(function (b) {
+        if (sections && b.dataset.section in sections) set(b, sections[b.dataset.section]);
+      });
+    }
+    window.menionsCheck = function () { check(); };
     function allowed() { return "Notification" in window && Notification.permission === "granted"; }
     function describe() {
       if (!state) return;
@@ -309,7 +400,10 @@
           localStorage.setItem("menions-todo", JSON.stringify({ total: d.total, alert: d.newest_alert_id }));
           var grew = before && (d.newest_alert_id > before.alert || d.total > before.total);
           if (grew && onPage) { location.reload(); return; }
-          show(d.total);
+          show(d.total, d.sections);
+          if (grew && window.menionsToast) {
+            menionsToast("Something new needs tackling. <a href=\"/admin/notifications\">See it</a> · <a href=\"\" data-reload>Refresh this page</a>", 0);
+          }
           if (grew && allowed()) {
             var lines = d.queues.map(function (q) { return q.count + " " + q.label; });
             if (d.alerts) lines.push(d.alerts + " alert" + (d.alerts > 1 ? "s" : "") + " to handle");
@@ -325,6 +419,135 @@
     setInterval(check, 30000);
     document.addEventListener("visibilitychange", check);
     check();
+  })();
+</script>
+<script>
+  // Life on every page. All of it is extra: without JavaScript every link and form still works.
+  (function () {
+    var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    // Toasts: the message after an action, and news from the badge check. html is our own text only.
+    var box = document.createElement("div");
+    box.className = "toasts"; box.setAttribute("role", "status"); box.setAttribute("aria-live", "polite");
+    document.body.appendChild(box);
+    window.menionsToast = function (html, ms) {
+      var t = document.createElement("div"), msg = document.createElement("span"), x = document.createElement("button");
+      t.className = "toast"; msg.innerHTML = html; x.type = "button"; x.setAttribute("aria-label", "Close"); x.textContent = "×";
+      t.appendChild(msg); t.appendChild(x); box.appendChild(t);
+      function close() { t.classList.add("out"); setTimeout(function () { t.remove(); }, 300); }
+      x.addEventListener("click", close);
+      t.querySelectorAll("[data-reload]").forEach(function (a) { a.addEventListener("click", function (e) { e.preventDefault(); location.reload(); }); });
+      if (ms !== 0) setTimeout(close, ms || 6000);
+    };
+    var flash = document.querySelector("main > .flash");
+    if (flash) {
+      var text = document.createElement("span"); text.textContent = flash.textContent.trim();  // from the URL: text only
+      menionsToast(text.outerHTML); flash.remove();
+      var url = new URL(location.href); url.searchParams.delete("msg");  // a reload doesn't show it again
+      history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+
+    // Whole rows open their page; a click on a link, button or field inside keeps its own job.
+    document.addEventListener("click", function (e) {
+      var row = e.target.closest("tr[data-href]");
+      if (!row || e.target.closest("a, button, input, select, textarea, summary, label")) return;
+      if (window.getSelection && String(window.getSelection())) return;  // selecting text, not opening
+      if (e.metaKey || e.ctrlKey) window.open(row.dataset.href, "_blank"); else location.href = row.dataset.href;
+    });
+
+    // Quick filter over a table's rows; "/" jumps to it.
+    document.querySelectorAll("[data-filter]").forEach(function (input) {
+      var table = document.querySelector(input.dataset.filter);
+      if (!table) return;
+      var empty = table.parentNode.querySelector("[data-empty]");
+      input.addEventListener("input", function () {
+        var q = input.value.trim().toLowerCase(), shown = 0;
+        table.querySelectorAll("tbody tr").forEach(function (tr) {
+          var hit = !q || tr.textContent.toLowerCase().indexOf(q) !== -1;
+          tr.hidden = !hit; if (hit) shown++;
+        });
+        if (empty) empty.hidden = shown > 0;
+      });
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "/" || e.target.closest("input, textarea, select, [contenteditable]")) return;
+      var f = document.querySelector("[data-filter]");
+      if (f) { e.preventDefault(); f.focus(); }
+    });
+
+    // Times: "5 min ago" for the last day, the exact time on hover. Kept fresh every half minute.
+    function ago(d) {
+      var s = (Date.now() - d.getTime()) / 1000;
+      if (s < 0 || s > 86400) return null;
+      if (s < 60) return "just now";
+      if (s < 3600) return Math.floor(s / 60) + " min ago";
+      var h = Math.floor(s / 3600);
+      return h + " hour" + (h > 1 ? "s" : "") + " ago";
+    }
+    function times() {
+      document.querySelectorAll("main time[datetime]").forEach(function (t) {
+        if (!t.getAttribute("datetime")) return;
+        if (!t.dataset.exact) { t.dataset.exact = t.textContent.trim(); t.title = t.dataset.exact; }
+        var rel = ago(new Date(t.getAttribute("datetime")));
+        t.textContent = rel || t.dataset.exact;
+      });
+    }
+    times(); setInterval(times, 30000);
+
+    // Figures count up when the page opens.
+    if (!reduce) document.querySelectorAll("[data-count]").forEach(function (el) {
+      var end = parseInt(el.dataset.count, 10), label = el.textContent.trim(), money = /^UGX/.test(label);
+      if (!end || end < 2) return;
+      var t0 = performance.now(), ms = 700;
+      function frame(t) {
+        var k = Math.min(1, (t - t0) / ms), v = Math.round(end * (1 - Math.pow(1 - k, 3)));
+        el.textContent = money ? "UGX " + v.toLocaleString("en-US") : v;
+        if (k < 1) requestAnimationFrame(frame); else el.textContent = label;
+      }
+      requestAnimationFrame(frame);
+    });
+
+    // Jump links follow the section in view.
+    var jumps = document.querySelectorAll("nav.jump a[href^='#']");
+    if (jumps.length && "IntersectionObserver" in window) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (!en.isIntersecting) return;
+          jumps.forEach(function (a) { a.classList.toggle("on", a.getAttribute("href") === "#" + en.target.id); });
+        });
+      }, { rootMargin: "-20% 0px -70% 0px" });
+      jumps.forEach(function (a) { var el = document.getElementById(a.getAttribute("href").slice(1)); if (el) io.observe(el); });
+    }
+
+    // Forms: a spinner on the button pressed, no double submits, and a check before anything that
+    // turns something down or removes it (red buttons).
+    document.addEventListener("submit", function (e) {
+      var form = e.target, btn = e.submitter || form.querySelector("button[type=submit], button:not([type])");
+      if (form.method.toLowerCase() !== "post") return;
+      if (btn && btn.classList.contains("danger") && !btn.dataset.sure) {
+        if (!window.confirm((btn.dataset.confirm || btn.textContent.trim()) + ": are you sure?")) { e.preventDefault(); return; }
+      }
+      if (form.classList.contains("handled") && window.fetch) {  // an alert marked handled: fade it out here
+        e.preventDefault();
+        var card = form.closest("[data-alert]");
+        if (btn) btn.classList.add("busy");
+        fetch(form.action, { method: "POST", body: new FormData(form), credentials: "same-origin" })
+          .then(function (r) {
+            if (!r.ok) throw new Error(r.status);
+            if (card) { card.classList.add("leaving"); setTimeout(function () { card.remove(); left(); }, 350); }
+            menionsToast("Marked handled.");
+            if (window.menionsCheck) menionsCheck();
+          })
+          .catch(function () { if (btn) btn.classList.remove("busy"); form.submit(); });
+        return;
+      }
+      if (btn) setTimeout(function () { btn.classList.add("busy"); btn.disabled = true; }, 0);
+      form.querySelectorAll("button").forEach(function (b) { if (b !== btn) b.disabled = true; });
+    });
+    function left() {  // the attention block goes once its last alert has
+      var a = document.getElementById("attention");
+      if (a && !a.querySelector("[data-alert]")) a.remove();
+    }
   })();
 </script>
 {% block scripts %}{% endblock %}
