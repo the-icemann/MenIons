@@ -273,7 +273,23 @@
   .alert.leaving { animation: leave .35s ease forwards; }
   @keyframes leave { to { opacity: 0; transform: translateX(24px); height: 0; padding-top: 0; padding-bottom: 0; margin: 0; border-width: 0; } }
   figcaption { margin-top: 6px; }
-  .tel { white-space: nowrap; }  /* a phone number never breaks across lines */
+  .tel { white-space: nowrap; }
+  /* A sign-up's progress: a line of steps, ticked when done, the next one ringed. */
+  ol.journey { list-style: none; margin: 0; padding: 0; }
+  ol.journey li { position: relative; padding: 0 0 20px 34px; }
+  ol.journey li:last-child { padding-bottom: 0; }
+  ol.journey li::before { content: ""; position: absolute; left: 0; top: 2px; width: 18px; height: 18px; border-radius: 50%;
+                          border: 2px solid var(--line); background: var(--panel); box-sizing: border-box; }
+  ol.journey li::after { content: ""; position: absolute; left: 8px; top: 24px; bottom: 2px; width: 2px; background: var(--line); }
+  ol.journey li:last-child::after { display: none; }
+  ol.journey li.done::before { background: var(--accent); border-color: var(--accent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-size: 14px; background-position: center; background-repeat: no-repeat; }
+  ol.journey li.done::after { background: var(--accent); }
+  ol.journey li.next::before { border-color: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
+  ol.journey li:not(.done) .what { color: var(--muted); }
+  ol.journey li.next .what { color: var(--ink); font-weight: 600; }
+  ol.journey .what time { margin-left: 8px; font-weight: 400; }  /* a phone number never breaks across lines */
   tr.more-hidden { display: none !important; }
   .more { display: block; width: 100%; margin: 4px 0 0; padding: 12px; border: 0; border-top: 1px solid var(--line-soft);
           background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;

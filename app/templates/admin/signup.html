@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ s.name }} · Sign-up{% endblock %}
+{% block content %}
+<p class="small"><a href="/admin/signups">← Sign-ups</a></p>
+<h1>{{ s.name }} <span class="pill {{ j.tone }}">{{ j.stage }}</span></h1>
+
+<div class="two">
+  <div class="panel">
+    <h2 style="margin-top:0">What they told the website</h2>
+    <dl class="facts">
+      <dt>Wants to</dt><dd>{% if s.kind == "shop" %}Start a shop: <b>{{ s.shop_name }}</b>{% else %}Ride for Menions{% endif %}</dd>
+      {% if s.sells %}<dt>Sells</dt><dd>{{ s.sells }}</dd>{% endif %}
+      <dt>WhatsApp</dt><dd><a href="tel:{{ s.phone }}"><span class="tel">{{ s.phone | phone }}</span></a></dd>
+      <dt>Area</dt><dd>{{ s.area or "-" }}</dd>
+      <dt>Signed up</dt><dd>{{ s.created_at | when }} <span class="small muted">· agreed to the terms {{ s.agreed_at | when }}</span></dd>
+      <dt>Sign-up</dt><dd>{% if s.status == "ACTIVATED" %}<span class="pill ok">activated</span> {{ s.activated_at | when }}
+        {% elif s.status == "DISMISSED" %}<span class="pill">dismissed</span> {{ s.handled_at | when }} by {{ s.handled_by }}
+        {% elif s.status == "CODE_SENT" %}<span class="pill warn">code sent</span> {{ s.handled_at | when }} by {{ s.handled_by }}
+        {% else %}<span class="pill warn">waiting to be activated</span>{% endif %}</dd>
+    </dl>
+    {% if open %}<p style="margin:16px 0 0"><a class="btn small" href="/admin/signups#waiting">Activate them on the Sign-ups page →</a></p>{% endif %}
+  </div>
+  <div class="panel">
+    <h2 style="margin-top:0">On WhatsApp</h2>
+    <dl class="facts">
+      <dt>Last wrote</dt><dd>{% if j.last_message_at %}<time datetime="{{ j.last_message_at.isoformat() }}">{{ j.last_message_at | when }}</time>{% else %}<span class="muted">never</span>{% endif %}</dd>
+      <dt>Right now</dt><dd>{% if j.stopped_at %}waiting on their answer about <b>{{ j.stopped_at }}</b>{% elif j.conversation %}<span class="muted">not in the middle of anything</span>{% else %}<span class="muted">hasn't written to the bot</span>{% endif %}</dd>
+    </dl>
+    <p style="margin:16px 0 0; display:flex; gap:8px; flex-wrap:wrap">
+      {% if j.conversation %}<a class="btn small" href="/admin/conversations/{{ s.phone | urlencode }}">Read their chat →</a>{% endif %}
+      {% if j.merchant %}<a class="btn small" href="/admin/merchants/{{ j.merchant.id }}">Shop page →</a>{% endif %}
+      {% if j.application %}<a class="btn small" href="/admin/applications/{{ j.application.id }}">Application and documents →</a>{% endif %}
+      {% if j.rider %}<a class="btn small" href="/admin/riders/{{ j.rider.id }}">Rider page →</a>{% endif %}
+    </p>
+  </div>
+</div>
+
+<h2>How far they've got</h2>
+<div class="panel">
+  <ol class="journey">
+    {% for m in j.milestones %}
+    <li class="{{ 'done' if m.done else ('next' if loop.index0 == 0 or j.milestones[loop.index0 - 1].done else '') }}">
+      <div class="what">{% if m.href %}<a href="{{ m.href }}">{{ m.label }}</a>{% else %}{{ m.label }}{% endif %}
+        {% if m.at %}<time class="small muted" datetime="{{ m.at.isoformat() }}">{{ m.at | when }}</time>{% endif %}</div>
+      {% if m.detail %}<div class="small muted">{{ m.detail }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</div>
+{% endblock %}

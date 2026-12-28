@@ -32,7 +32,7 @@ from app.bots import merchant as merchant_bot
 from app.bots.common import STATUS_LABELS, box, local_phone, ugx
 from app.clock import KAMPALA, utcnow
 from app.config import get_settings
-from app.dashboard import activity, alerts, auth, data, notifications, totp
+from app.dashboard import activity, alerts, auth, data, journey, notifications, totp
 from app.db import get_session
 from app.messaging import MEDIA_REF, deliver, discard_outbox, refetch_media, take_outbox
 from app.models import (
@@ -892,6 +892,7 @@ def signups_page(request: Request, session: Session = Depends(get_session)):
         "signed": signed, "nav": "signups", "waiting": waiting[::-1], "done": done, "csrf": signed.session.csrf_token,
         "link": signups.send_link, "sandbox": get_settings().whatsapp_sandbox,
         "kapso_url": get_settings().kapso_sandbox_url or "https://app.kapso.ai",
+        "stages": {s.id: journey.journey(session, s) for s in done},
     })  # fmt: skip
 
 
@@ -900,6 +901,17 @@ def _signup(session: Session, signup_id: int) -> Signup:
     if signup is None:
         raise HTTPException(status_code=404, detail="Not found")
     return signup
+
+
+@router.get("/signups/{signup_id}", response_class=HTMLResponse)
+def signup_page(request: Request, signup_id: int, session: Session = Depends(get_session)):
+    """One sign-up: what they told the website, and how far they have got since."""
+    signed = _page(session, request)
+    signup = _signup(session, signup_id)
+    return _render(request, "signup.html", {
+        "signed": signed, "nav": "signups", "s": signup, "j": journey.journey(session, signup),
+        "csrf": signed.session.csrf_token, "link": signups.send_link, "open": signup.status in signups.OPEN,
+    })  # fmt: skip
 
 
 @router.post("/signups/{signup_id}/{action}")
