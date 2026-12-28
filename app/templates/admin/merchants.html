@@ -15,7 +15,7 @@
     <tbody>
     {% for m in rows %}{% set href = "/admin/merchants/" ~ m.id %}
       <tr data-href="{{ href }}">
-        <td><a href="{{ href }}">{{ m.shop_name }}</a><div class="small muted">{{ m.owner_name }} · {{ m.phone | phone }}{% if not m.id_number %} · <span class="pill warn">no ID</span>{% endif %}</div></td>
+        <td><a href="{{ href }}">{{ m.shop_name }}</a><div class="small muted">{{ m.owner_name }} · <span class="tel">{{ m.phone | phone }}</span>{% if not m.id_number %} · <span class="pill warn">no ID</span>{% endif %}</div></td>
         <td class="states">
           {% if m.id in claimed %}<a class="pill bad" href="{{ href }}">payment to confirm</a>
           {% elif m.status == "PENDING" and (m.held_request_id or m.trial_at) %}<a class="pill warn" href="/admin/approvals#shops">waiting for review{{ " · free trial" if not m.held_request_id }}</a>

@@ -273,6 +273,7 @@
   .alert.leaving { animation: leave .35s ease forwards; }
   @keyframes leave { to { opacity: 0; transform: translateX(24px); height: 0; padding-top: 0; padding-bottom: 0; margin: 0; border-width: 0; } }
   figcaption { margin-top: 6px; }
+  .tel { white-space: nowrap; }  /* a phone number never breaks across lines */
   tr.more-hidden { display: none !important; }
   .more { display: block; width: 100%; margin: 4px 0 0; padding: 12px; border: 0; border-top: 1px solid var(--line-soft);
           background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;

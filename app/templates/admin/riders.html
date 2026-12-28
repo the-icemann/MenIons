@@ -17,7 +17,7 @@
     <tbody>
     {% for r in rows %}{% set c = last.get(r.id) %}{% set href = "/admin/riders/" ~ r.id %}
       <tr data-href="{{ href }}">
-        <td><a href="{{ href }}">{{ r.name }}</a><div class="small muted">{{ r.phone | phone }}</div></td>
+        <td><a href="{{ href }}">{{ r.name }}</a><div class="small muted"><span class="tel">{{ r.phone | phone }}</span></div></td>
         <td class="states">{% if not r.active %}<span class="pill bad">removed</span>{% elif r.on_shift %}<span class="pill ok live">on shift</span>{% else %}<span class="pill">off</span>{% endif %}
           {% set f = flags.get(r.id) %}{% include "_flag.html" %}</td>
         <td data-label="Bike / group" class="small">{{ bikes.get(r.bike_id, "bike #" ~ r.bike_id) if r.bike_id else "not rostered" }}{% if r.rotation_group %} · group {{ r.rotation_group }}{% endif %}</td>
