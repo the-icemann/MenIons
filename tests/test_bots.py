@@ -191,6 +191,12 @@ def test_from_first_hello_to_delivered(session):
     assert (order.status, order.cod_ugx, order.customer_phone) == (S.BOOKED, 0, customer)
     assert f"https://wa.me/256700000099?text={order.code}" in body(out, shop)
     assert "Booking confirmation" in body(out, shop)
+    # The code, in a message of its own for the shop to forward, after a loud heads-up
+    texts = [m.body for m in to(out, shop)]
+    heads_up = next(i for i, t in enumerate(texts) if "forward the next message to Sarah N" in t)
+    code_message = texts[heads_up + 1]
+    assert f"Your delivery code: *{order.drop_code}*" in code_message and "Hello Sarah N" in code_message
+    assert "forward" not in code_message.lower() and "drops left" not in code_message  # all for the customer
     assert to(out, customer)[0].optional  # likely outside the window; the link is the real path
 
     # The customer follows the link and shares a location
@@ -214,6 +220,8 @@ def test_from_first_hello_to_delivered(session):
     assert ("r:parcel_done", "Done") in buttons(photo(session, rider_phone), rider_phone)
     out = tap(session, rider_phone, "r:parcel_done")
     assert order.status == S.PICKED_UP and order.drop_code in body(out, customer)
+    assert f"delivery code *{order.drop_code}*" in body(out, shop)  # the shop is reminded at pickup
+    assert f"code {order.drop_code}" in body(tap(session, shop, "m:orders"), shop)
     tap(session, rider_phone, f"dl:{order.id}")
     photo(session, rider_phone)
     wrong = "0000" if order.drop_code != "0000" else "1111"

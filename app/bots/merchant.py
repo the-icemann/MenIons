@@ -51,6 +51,7 @@ from app.signups import channel_note
 
 S = OrderStatus
 CANCELLABLE = (S.BOOKED, S.READY, S.ASSIGNED)
+OPEN_FOR_CODE = (S.BOOKED, S.READY, S.ASSIGNED, S.PICKED_UP)  # the customer still needs their code
 
 REFUSALS = {
     "no_plan": "You don't have a plan yet.",
@@ -895,7 +896,12 @@ def _booking_step(
             )
             return
         clear(conversation)
-        out.text(phone, f"✅ Booked *{order.code}* for {order.customer_name}. {merchant.drops_left} drops left.")
+        out.text(
+            phone,
+            f"✅ Booked *{order.code}* for {order.customer_name}. {merchant.drops_left} drops left.\n\n"
+            + effects.code_heads_up(order),
+        )
+        out.text(phone, effects.code_for_customer(order, merchant))  # its own message, to forward as it is
         out.buttons(phone, effects.booking_link_message(order), [(f"pin:{order.id}", "Share their location")])
         effects.run(session, side_effects, actor_phone=phone)
 
@@ -909,7 +915,11 @@ def _list_orders(session: Session, conversation: Conversation, merchant: Merchan
     if not rows:
         show_menu(session, conversation, merchant, "You haven't booked any deliveries yet.")
         return
-    lines = [f"*{o.code}* · {o.customer_name} · {STATUS_LABELS[S(o.status)]}" for o in rows]
+    lines = [
+        f"*{o.code}* · {o.customer_name} · {STATUS_LABELS[S(o.status)]}"
+        + (f" · code {o.drop_code}" if o.status in OPEN_FOR_CODE else "")
+        for o in rows
+    ]
     waiting = [o for o in rows if o.status == S.BOOKED]
     text = "Your latest orders:\n" + "\n".join(lines)
     buttons = [("m:book", "Book a delivery"), ("m:menu", "Menu")]
@@ -1023,8 +1033,10 @@ def _tin(session: Session, event: InboundEvent, conversation: Conversation, merc
 HELP = (
     "*How Menions works*\n"
     "1. Book a delivery here (Menu → Book a delivery).\n"
-    "2. Send your customer the link we give you. They share their location with us.\n"
-    "3. A rider picks up from your shop and delivers. Your customer gives the rider a 4-digit code.\n"
+    "2. Forward your customer the *delivery code* message we send you, and the link: with it they share "
+    "their location with us.\n"
+    "3. A rider picks up from your shop and delivers. Your customer tells the rider the 4-digit code once "
+    "they have the parcel: no code, no handover. (*My orders* shows the code again.)\n"
     "4. You get a receipt for every step.\n\n"
     "We only deliver: payment for the goods is between you and your customer.\n\n"
     f"Where: {service_area.AREA_NAME}. A customer further out is told, and you get the drop back.\n\n"
@@ -1035,8 +1047,8 @@ HELP = (
 def code_for_shop(order: Order, opening: str) -> str:
     return (
         f"{opening} for *{order.code}*. We're finding a rider.\n\n"
-        f"Delivery code: *{order.drop_code}*. If {order.customer_name} doesn't get it from us on WhatsApp, "
-        "pass it on: they give it to the rider only once they have the parcel."
+        f"🔑 {order.customer_name}'s delivery code is *{order.drop_code}*. Make sure they have it: forward them the "
+        "code message we sent when you booked. They tell the rider the code only once they have the parcel."
     )
 
 

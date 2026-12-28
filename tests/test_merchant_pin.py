@@ -27,7 +27,7 @@ def test_the_shop_shares_the_pin_and_gets_the_code_to_pass_on(session):
     out = pin(session, merchant.phone, *INSIDE)
 
     assert order.status == S.READY and order.drop_lat == INSIDE[0]
-    assert f"Delivery code: *{order.drop_code}*" in body(out, merchant.phone)
+    assert f"delivery code is *{order.drop_code}*" in body(out, merchant.phone)
     assert "Accept job" in [b[1] for b in buttons(out, rider.phone)]
 
 
@@ -72,7 +72,7 @@ def test_a_forwarded_location_is_a_maps_link_in_a_text_and_still_counts(session)
     tap(session, merchant.phone, f"pin:{order.id}")
     out = say(session, merchant.phone, "\u200eLocation: https://maps.google.com/?q=0.312777,32.581524")
     assert order.status == S.READY and order.drop_lat == 0.312777 and order.drop_lng == 32.581524
-    assert f"Delivery code: *{order.drop_code}*" in body(out, merchant.phone)
+    assert f"delivery code is *{order.drop_code}*" in body(out, merchant.phone)
 
 
 def test_a_customer_can_forward_their_location_too(session):
