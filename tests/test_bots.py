@@ -132,12 +132,25 @@ def test_from_first_hello_to_delivered(session):
     out = photo(session, shop)
     assert ("onb:samples_done", "Done") in buttons(out, shop) and "1 of 3" in body(out, shop)
     out = tap(session, shop, "onb:samples_done")
+    assert "Who is behind the shop?" in body(out, shop) and "police" in body(out, shop)  # why we ask
+    tap(session, shop, "onb:id_rep")
+    out = say(session, shop, "Okello  Peter")
+    assert ("onb:id_nin", "National ID") in buttons(out, shop)
+    tap(session, shop, "onb:id_nin")
+    assert "14 letters" in body(say(session, shop, "12345"), shop)
+    assert "front of your National ID" in body(say(session, shop, "cm 9000 1234 abcd"), shop)
+    out = photo(session, shop)
     assert "Kisementi Threads" in body(out) and "Product photos: 1" in body(out)
+    assert "ID: Okello Peter (representative), National ID CM90001234ABCD" in body(out, shop)
     assert ("onb:confirm", "Confirm") in buttons(out, shop)
     out = tap(session, shop, "onb:confirm")
     merchant = session.execute(select(Merchant).where(Merchant.phone == shop)).scalar_one()
     assert merchant.status == MerchantStatus.PENDING and merchant.pickup_lat == 0.3136
     assert len(merchant.sample_photos) == 1
+    assert (merchant.id_role, merchant.id_name, merchant.id_type, merchant.id_number) == (
+        "representative", "Okello Peter", "nin", "CM90001234ABCD")
+    assert merchant.id_photo and merchant.owner_name == "Akello Grace"
+    assert "CM90001234ABCD" not in body(out, ADMIN)  # the number never goes out on WhatsApp
     assert merchant.privacy_accepted_at is not None  # agreed when tapping "Agree & register"
     assert "plan:weekly_gold" in rows(out, shop) and "Weekly Gold" in body(out, shop)
     assert "New shop registered" in body(out, ADMIN)

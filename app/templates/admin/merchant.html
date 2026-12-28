@@ -130,6 +130,10 @@
       <dt>Pickup</dt><dd>{{ m.pickup_text or "-" }}{% if pickup_area and pickup_area.metres_outside %}
         <div><span class="pill warn">{{ pickup_area.distance_text }} outside our area</span></div>{% endif %}</dd>
       <dt>TIN</dt><dd>{{ m.tin or "none" }}</dd>
+      <dt>ID</dt><dd>{% if m.id_number %}{{ m.id_name }} ({{ m.id_role }})<div>{{ "National ID" if m.id_type == "nin" else "Passport or other ID" }}
+        <b>{{ m.id_number }}</b> · <a href="/admin/merchants/{{ m.id }}/id-photo" target="_blank">photo</a></div>
+        <div class="small muted">sent {{ m.id_given_at | when }}</div>
+        {% else %}<span class="pill warn">not given yet</span>{% endif %}</dd>
       <dt>Registered</dt><dd>{{ m.created_at | when }}</dd>
       {% if m.reviewed_at %}<dt>Reviewed</dt><dd>{{ m.reviewed_at | when }} by {{ m.reviewed_by }}</dd>{% endif %}
     </dl>

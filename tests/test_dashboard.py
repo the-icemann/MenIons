@@ -892,3 +892,17 @@ def test_the_rider_page_shows_bike_photos(web, session, tmp_path, monkeypatch):
     page = web.get(f"/admin/riders/{rider.id}").text
     assert "Left mirror broken" in page and f"/admin/bike-photos/{photo.id}" in page
     assert web.get(f"/admin/bike-photos/{photo.id}").content == b"\xff\xd8\xffjpeg bytes"
+
+
+def test_the_shop_page_shows_the_id_and_its_photo(web, session, tmp_path, monkeypatch, fake_provider):  # noqa: F811
+    fake_provider.media.update({"789": b"\xff\xd8\xffid card"})
+    signed_in(web, session)
+    monkeypatch.setattr(get_settings(), "media_dir", str(tmp_path))
+    shop = make_merchant(session, id_role="representative", id_name="Okello Peter", id_photo="whatsapp-media:789")
+    page = web.get(f"/admin/merchants/{shop.id}").text
+    assert "Okello Peter (representative)" in page and "CF90001234ABCD" in page
+    assert web.get(f"/admin/merchants/{shop.id}/id-photo").content == b"\xff\xd8\xffid card"
+    before = make_merchant(session, id_number=None)
+    assert "not given yet" in web.get(f"/admin/merchants/{before.id}").text
+    assert web.get(f"/admin/merchants/{before.id}/id-photo").status_code == 404
+    assert "no ID" in web.get("/admin/merchants").text

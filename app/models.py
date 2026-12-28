@@ -200,6 +200,8 @@ class Merchant(Base):
         CheckConstraint("drops_left >= 0", name="drops_left_not_negative"),
         CheckConstraint("bonus_drops_left >= 0", name="bonus_drops_left_not_negative"),
         CheckConstraint("cardinality(priority_rider_ids) <= 2", name="max_two_priority_riders"),
+        CheckConstraint("id_role IN ('owner', 'representative')", name="id_role"),
+        CheckConstraint("id_type IN ('nin', 'other')", name="id_type"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -245,6 +247,14 @@ class Merchant(Base):
     # When the shop got the extra drops for a first Weekly, Monthly or Bundle plan after the
     # trial (plans.trial_extra_due): once per shop, ever.
     trial_extra_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+    # The person behind the shop: its owner or a representative (app/bots/shop_id.py). Asked at
+    # registration; shops from before are asked from the menu. Only the office sees them.
+    id_role: Mapped[str | None] = mapped_column(String(16))  # owner | representative
+    id_name: Mapped[str | None] = mapped_column(Text)
+    id_type: Mapped[str | None] = mapped_column(String(8))  # nin | other (passport, refugee ID...)
+    id_number: Mapped[str | None] = mapped_column(String(32))
+    id_photo: Mapped[str | None] = mapped_column(Text)
+    id_given_at: Mapped[datetime | None] = mapped_column(TZDateTime)
 
 
 class PlanNotice(Base):
