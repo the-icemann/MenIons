@@ -88,6 +88,26 @@ def customer_location_request(order: Order, merchant: Merchant) -> str:
     )
 
 
+def code_heads_up(order: Order) -> str:
+    """To the shop, just before the code message: what to do with it, and why."""
+    return (
+        f"⚠️ *IMPORTANT: forward the next message to {order.customer_name} now.*\n\n"
+        f"It holds their *delivery code*. The rider hands over the parcel only when {order.customer_name} "
+        "tells them this code: without it, the delivery can't be finished and the parcel comes back.\n\n"
+        "Press and hold the message → *Forward*, or copy it into your chat with them."
+    )
+
+
+def code_for_customer(order: Order, merchant: Merchant) -> str:
+    """Written to the customer, for the shop to forward as it is: nothing in it is meant for the shop."""
+    return (
+        f"📦 Hello {order.customer_name}, your parcel from *{merchant.shop_name}* is being delivered by Menions "
+        f"(order {order.code}).\n\n"
+        f"🔑 Your delivery code: *{order.drop_code}*\n\n"
+        "Tell the rider this code *only once the parcel is in your hands*. Never share it before, or with anyone else."
+    )
+
+
 def booking_link_message(order: Order) -> str:
     link = chat_link(order.code)
     if link:
@@ -241,7 +261,9 @@ def run(session: Session, effects: list[SideEffect], actor_phone: str | None = N
                 )
                 tell(
                     merchant.phone,
-                    f"📦 {order.code} picked up by {rider.name}, on the way to {order.customer_name}.{expect}",
+                    f"📦 {order.code} picked up by {rider.name}, on the way to {order.customer_name}.{expect}\n\n"
+                    f"🔑 Has {order.customer_name} got their delivery code *{order.drop_code}*? If you haven't "
+                    "forwarded it yet, send it now: the rider can't hand over the parcel without it.",
                     optional=True,
                 )
 
