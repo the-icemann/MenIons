@@ -106,6 +106,13 @@ once ever), migration 0018: `plan_ends` is overwritten by the next plan. The rem
 delivery that fails while the shop is on the trial gets its drop back at once (no office review: the
 failure is marked reviewed, drop given back), so the shop gets a real second try.
 
+**The person behind the shop** (`app/bots/shop_id.py`, migration 0019): registration ends by asking
+whether the sender is the owner or represents them (then their name), the kind of ID (National ID or
+passport/other), its number and a photo of it (`merchant.id_*`). Shops from before are asked from the
+menu (*ID details*) and can still book; a pending one is asked before anything else. The number never
+goes out on WhatsApp: the office sees it, and the photo, on the shop's dashboard page. It is in `/mydata`
+and goes with `/forget` and the clean-up of shops turned down.
+
 ## Plan renewals and thank-you drops
 
 - **Renewing early** (the same plan, with drops left) doesn't replace the current plan: the new one

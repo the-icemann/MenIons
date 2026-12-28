@@ -461,6 +461,19 @@ def merchant_photo(request: Request, merchant_id: int, index: int, session: Sess
     return _photo(found)
 
 
+@router.get("/merchants/{merchant_id}/id-photo")
+def merchant_id_photo(request: Request, merchant_id: int, session: Session = Depends(get_session)):
+    _page(session, request)
+    merchant = _merchant(session, merchant_id)
+    if not merchant.id_photo:
+        return _photo(None)
+    found = refetch_media(merchant.id_photo, f"shop-{merchant.id}-id")
+    if found != merchant.id_photo:
+        merchant.id_photo = found
+        session.commit()
+    return _photo(found)
+
+
 # --- Deliveries --------------------------------------------------------------------------------
 
 

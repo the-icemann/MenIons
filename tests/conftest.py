@@ -99,6 +99,14 @@ def phone() -> str:
 
 
 def make_merchant(session, *, plan="weekly_gold", status=MerchantStatus.ACTIVE, at=T0, **kwargs) -> Merchant:
+    # Every shop gives the ID of the person behind it at registration; id_number=None for one from before.
+    if kwargs.get("id_number", "given") is not None:
+        kwargs.setdefault("id_role", "owner")
+        kwargs.setdefault("id_name", "Akello Grace")
+        kwargs.setdefault("id_type", "nin")
+        kwargs.setdefault("id_number", "CF90001234ABCD")
+        kwargs.setdefault("id_photo", "/nowhere/shop-id.jpg")
+        kwargs.setdefault("id_given_at", at)
     merchant = Merchant(
         shop_name=kwargs.pop("shop_name", "Kisementi Threads"),
         owner_name="Akello Grace",

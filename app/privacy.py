@@ -107,9 +107,16 @@ def discard_context_files(conversation: Conversation) -> int:
     bike handover left unfinished. Their paths live only in the conversation's context."""
     photos = (conversation.context or {}).get("photos") or []
     paths = list(photos.values()) if isinstance(photos, dict) else list(photos)
+    paths.append((conversation.context or {}).get("id_photo"))  # a shop's ID, registration not finished
     paths = [p for p in paths if isinstance(p, str)]
     _delete_paths(paths)
     return len(paths)
+
+
+def _forget_shop_id(merchant: Merchant) -> None:
+    _delete_paths([merchant.id_photo] if merchant.id_photo else [])
+    merchant.id_role = merchant.id_name = merchant.id_type = merchant.id_number = merchant.id_photo = None
+    merchant.id_given_at = None
 
 
 def _purge_application(app: RiderApplication, now: datetime) -> None:
@@ -192,13 +199,14 @@ def purge_old_data(session: Session, now: datetime | None = None) -> dict[str, i
             select(Merchant).where(
                 Merchant.status == MerchantStatus.REJECTED,
                 Merchant.reviewed_at < cutoff,
-                func.jsonb_array_length(Merchant.sample_photos) > 0,
+                (func.jsonb_array_length(Merchant.sample_photos) > 0) | Merchant.id_number.is_not(None),
             )
         ).scalars()
     )
     for merchant in shops_turned_down:
         _delete_paths(list(merchant.sample_photos or []))
         merchant.sample_photos = []
+        _forget_shop_id(merchant)
     admin_events = session.execute(
         delete(AdminEvent).where(AdminEvent.at < now - timedelta(days=ADMIN_EVENT_DAYS))
     ).rowcount
@@ -237,6 +245,11 @@ def describe(session: Session, phone: str) -> str:
             f"TIN {merchant.tin or 'none'}; status {merchant.status}; "
             f"product photos {len(merchant.sample_photos or [])}"
         )
+        if merchant.id_number:
+            lines.append(
+                f"ID of the person behind the shop: {merchant.id_name} ({merchant.id_role}), "
+                f"{merchant.id_type} {merchant.id_number}, with a photo of it"
+            )
         shop_orders = session.execute(select(func.count(Order.id)).where(Order.merchant_id == merchant.id)).scalar_one()
         lines.append(f"Deliveries booked by the shop: {shop_orders}")
     if rider:
@@ -301,10 +314,11 @@ def forget(session: Session, phone: str, now: datetime | None = None) -> str:
         merchant.tin = None
         _delete_paths(list(merchant.sample_photos or []))
         merchant.sample_photos = []
+        _forget_shop_id(merchant)
         merchant.status = "SUSPENDED"
         merchant.active = False
         merchant.phone = f"removed-m{merchant.id}"
-        done.append(f"shop {merchant.shop_name}: closed, owner and pickup details and product photos removed")
+        done.append(f"shop {merchant.shop_name}: closed, owner and pickup details, ID and product photos removed")
     if rider:
         rider.name = REMOVED
         rider.permit_number = rider.national_id = rider.plate = None

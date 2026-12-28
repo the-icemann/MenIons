@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import billing, merchants, orders, payments, plans, service_area
-from app.bots import apply, effects
+from app.bots import apply, effects, shop_id
 from app.bots.common import (
     STATUS_LABELS,
     box,
@@ -126,7 +126,7 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
             out.text(phone, "Please type your shop's name.")
             return
         go(conversation, "onb:owner", shop_name=text)
-        out.text(phone, "And your *full name*, as the owner?")
+        out.text(phone, "The *owner's full name*?")
     elif step == "onb:owner":
         if not 2 <= len(text) <= 80:
             out.text(phone, "Please type your full name.")
@@ -198,14 +198,20 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
             else:
                 out.text(phone, "Please send at least one *photo* of what you sell (📎 → Camera or Gallery).")
             return
-        go(conversation, "onb:confirm")
-        _confirm_details(out, phone, ctx(conversation))
+        shop_id.start(session, conversation, "onb:id_")
+    elif step.startswith("onb:id_"):
+        if shop_id.step(session, event, conversation, "onb:id_"):
+            go(conversation, "onb:confirm")
+            _confirm_details(out, phone, ctx(conversation))
     elif step == "onb:confirm":
         if choice != "onb:confirm":
             out.buttons(phone, "Tap *Confirm* to register, or *Start again*.",
                         [("onb:confirm", "Confirm"), ("onb:restart", "Start again")])  # fmt: skip
             return
         c = ctx(conversation)
+        if not c.get("id_photo"):  # registering when the ID questions came in
+            shop_id.start(session, conversation, "onb:id_")
+            return
         merchant = existing or Merchant(phone=phone)
         merchant.shop_name = c["shop_name"]
         merchant.owner_name = c["owner_name"]
@@ -214,6 +220,7 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         merchant.pickup_lat, merchant.pickup_lng = c["lat"], c["lng"]
         merchant.pickup_text = c["landmark"]
         merchant.sample_photos = [p for p in c.get("photos") or [] if isinstance(p, str)]
+        shop_id.save(merchant, c, event.received_at)
         merchant.status = MerchantStatus.PENDING
         merchant.privacy_accepted_at = (
             datetime.fromisoformat(c["privacy_at"]) if c.get("privacy_at") else event.received_at
@@ -244,7 +251,8 @@ def _confirm_details(out, phone: str, c: dict) -> None:
         "Please check:\n"
         f"Shop: {c['shop_name']}\nOwner: {c['owner_name']}\nSells: {c['sells']}\n"
         f"Deliveries a day: {c['expected_daily_drops']}\nPickup: {c['landmark']}\n"
-        f"Product photos: {len(c.get('photos') or [])}\nPhone: {local_phone(phone)}",
+        f"Product photos: {len(c.get('photos') or [])}\n{shop_id.summary(c, c['owner_name'])}\n"
+        f"Phone: {local_phone(phone)}",
         [("onb:confirm", "Confirm"), ("onb:restart", "Start again")],
     )
 
@@ -618,8 +626,45 @@ def _take_trial(session: Session, event: InboundEvent, conversation: Conversatio
     )
 
 
+def _id_step(session: Session, event: InboundEvent, conversation: Conversation, merchant: Merchant) -> bool:
+    """The ID questions, for a shop that registered before they were asked. True if handled."""
+    if not step_of(conversation, "id:") or is_reset(event):
+        return False
+    if shop_id.step(session, event, conversation, "id:"):
+        shop_id.save(merchant, ctx(conversation), event.received_at)
+        clear(conversation)
+        effects.notify_admins(
+            session,
+            f"🪪 {merchant.shop_name} sent the ID of its {merchant.id_role}: "
+            f"{get_settings().public_base_url}/admin/merchants/{merchant.id}",
+        )
+        if merchant.status == MerchantStatus.ACTIVE:
+            show_menu(session, conversation, merchant, "✅ Thank you: your ID is saved.")
+        else:
+            box(session).text(conversation.phone, "✅ Thank you: your ID is saved.")
+            handle_merchant_pending(session, event, conversation)
+    return True
+
+
+def _id_details(session: Session, conversation: Conversation, merchant: Merchant) -> None:
+    if shop_id.missing(merchant):
+        shop_id.start(session, conversation, "id:")
+        return
+    box(session).buttons(
+        conversation.phone,
+        f"🪪 We have the ID of *{merchant.id_name}* ({merchant.id_role}): {shop_id.ID_TYPES[merchant.id_type]} "
+        f"ending {merchant.id_number[-4:]}, sent on {when(merchant.id_given_at)}.\n\n"
+        "Has the person running the shop changed? Send their ID instead.",
+        [("id:replace", "Send another ID"), ("m:menu", "Menu")],
+    )
+
+
 def handle_merchant_pending(session: Session, event: InboundEvent, conversation: Conversation) -> None:
     merchant = _merchant(session, conversation.phone)
+    if shop_id.missing(merchant):  # registered before the ID was asked: first things first
+        if not _id_step(session, event, conversation, merchant):
+            shop_id.start(session, conversation, "id:")
+        return
     if choice_of(event) == "trial:start":
         _take_trial(session, event, conversation, merchant)
         return
@@ -684,9 +729,13 @@ def show_menu(
         {"id": "m:plan", "title": "My plan", "description": drops},
         {"id": "m:buy", "title": "Buy or renew plan", "description": "Top up your drops"},
         {"id": "m:tin", "title": "Tax details (TIN)", "description": merchant.tin or "Optional: for VAT invoices"},
+        {"id": "m:id", "title": "ID details", "description": "⚠️ Needed: tap to add" if shop_id.missing(merchant)
+         else short(f"{merchant.id_name} ({merchant.id_role})", 72)},
         {"id": "m:help", "title": "Help", "description": "How Menions works"},
     ]
     body = (intro + "\n\n" if intro else "") + f"*{merchant.shop_name}*: what would you like to do?"
+    if shop_id.missing(merchant):
+        body += "\n\n⚠️ We need the ID of the shop's owner or the person who represents them: tap *ID details*."
     return box(session).list(conversation.phone, body, "Menu", [{"title": "Menions", "rows": rows}])
 
 
@@ -1137,6 +1186,14 @@ def handle_merchant(session: Session, event: InboundEvent, conversation: Convers
         return
     if step_of(conversation, "tin:") and not is_reset(event):
         _tin(session, event, conversation, merchant, choice)
+        return
+    if choice in ("m:id", "id:replace"):
+        if choice == "id:replace":
+            shop_id.start(session, conversation, "id:")
+        else:
+            _id_details(session, conversation, merchant)
+        return
+    if _id_step(session, event, conversation, merchant):
         return
     if choice == "m:help":
         box(session).buttons(conversation.phone, HELP, [("m:book", "Book a delivery"), ("m:menu", "Menu")])
