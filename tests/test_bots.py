@@ -116,8 +116,15 @@ def test_from_first_hello_to_delivered(session):
 
     # Onboarding
     out = say(session, shop, "Hello")
-    assert ("onb:start", "Agree & register") in buttons(out, shop)
-    assert "https://menions.test/privacy" in body(out, shop)
+    assert ("onb:terms", "Register my shop") in buttons(out, shop)
+    assert "What is your *shop's name*" not in body(tap(session, shop, "onb:start"))  # not without the terms
+    out = tap(session, shop, "onb:terms")
+    terms = body(out, shop)  # in full before they give us anything
+    for part in ("How it works", "Plans and deliveries", "What we keep", "Who sees it", "What we may do",
+                 "What you agree to", "How long we keep it", "Your rights", "ID of the owner or representative",
+                 "https://menions.test/privacy", "https://menions.com/terms"):  # fmt: skip
+        assert part in terms, part
+    assert all(len(m.body) <= 4096 for m in out) and ("onb:start", "I agree") in buttons(out, shop)
     assert "shop's name" in body(tap(session, shop, "onb:start"))
     say(session, shop, "Kisementi Threads")
     say(session, shop, "Akello Grace")
@@ -151,7 +158,7 @@ def test_from_first_hello_to_delivered(session):
         "representative", "Okello Peter", "nin", "CM90001234ABCD")
     assert merchant.id_photo and merchant.owner_name == "Akello Grace"
     assert "CM90001234ABCD" not in body(out, ADMIN)  # the number never goes out on WhatsApp
-    assert merchant.privacy_accepted_at is not None  # agreed when tapping "Agree & register"
+    assert merchant.privacy_accepted_at is not None  # agreed when tapping "I agree" under the terms
     assert "plan:weekly_gold" in rows(out, shop) and "Weekly Gold" in body(out, shop)
     assert "New shop registered" in body(out, ADMIN)
 
@@ -177,14 +184,18 @@ def test_from_first_hello_to_delivered(session):
     assert "approved" in body(out, shop) and "Weekly Gold" in body(out, shop) and "m:book" in rows(out, shop)
 
     # A rider joins and goes on shift
-    say(session, ADMIN, f"/rider add {rider_phone} DL1234567 CM90001234ABCD UFA123B Musa K")
+    say(session, ADMIN, f"/rider add {rider_phone} DL1234567 CM90001234ABCD Musa K")
     rider = session.execute(select(Rider).where(Rider.phone == rider_phone)).scalar_one()
-    assert (rider.permit_number, rider.national_id, rider.plate) == ("DL1234567", "CM90001234ABCD", "UFA123B")
+    assert (rider.permit_number, rider.national_id) == ("DL1234567", "CM90001234ABCD")
     out = say(session, rider_phone, "hi")
     assert ("r:agree", "I agree") in buttons(out, rider_phone) and "privacy" in body(out, rider_phone)
+    assert "GPS tracker" in body(out, rider_phone) and "never in the background" in body(out, rider_phone)
     assert ("r:on", "Go on shift") in buttons(tap(session, rider_phone, "r:agree"), rider_phone)
     assert rider.privacy_accepted_at is not None
-    tap(session, rider_phone, "r:on")
+    # On one of our bikes (no own motorbikes), checked over.
+    from tests.test_shifts import go_on
+
+    go_on(session, rider, _at())
     assert rider.on_shift
 
     # Booking
@@ -496,7 +507,7 @@ def test_a_failing_send_is_recorded_and_the_rest_still_go(session, fake_provider
 def test_a_kapso_hello_gets_the_welcome_reply(session, client, fake_provider):
     assert client.post("/webhooks/whatsapp", json=fixture_payload("kapso_text")).status_code == 200
     (sent,) = fake_provider.sent
-    assert sent.phone == "+256772123456" and sent.method == "send_buttons" and "Agree & register" in str(sent.payload)
+    assert sent.phone == "+256772123456" and sent.method == "send_buttons" and "Register my shop" in str(sent.payload)
 
 
 def test_a_handler_error_sends_nothing(session, client, fake_provider, monkeypatch):

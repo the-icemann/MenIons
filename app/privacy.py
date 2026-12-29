@@ -36,11 +36,12 @@ from app.models import (
     Rider,
     RiderApplication,
     Shift,
+    Signup,
     WebhookEvent,
 )
 
 log = logging.getLogger(__name__)
-PRIVACY_UPDATED = "14 December 2026"
+PRIVACY_UPDATED = "29 December 2026"
 # FAILED counts as finished here: it only moves on if an admin reschedules it, which may never happen.
 CLOSED = (OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.FAILED)
 OPEN = tuple(s for s in OrderStatus if s not in CLOSED)
@@ -50,6 +51,18 @@ REMOVED = "(removed)"
 
 def privacy_link() -> str:
     return f"{get_settings().public_base_url.rstrip('/')}/privacy"
+
+
+def terms_link() -> str:
+    return get_settings().terms_url
+
+
+def checkin_every() -> str:
+    """How often a rider on shift is sent a check-in link, in words ("2 hours")."""
+    minutes = get_settings().shift_location_minutes
+    if minutes % 60:
+        return f"{minutes} minutes"
+    return "hour" if minutes == 60 else f"{minutes // 60} hours"
 
 
 # --- The notice --------------------------------------------------------------------------
@@ -73,6 +86,8 @@ def privacy_notice(request: Request):
             "contact": settings.privacy_contact or settings.company_phone,
             "retention_days": settings.data_retention_days,
             "checkin_exact_days": settings.checkin_exact_days,
+            "checkin_every": checkin_every(),
+            "terms_url": settings.terms_url,
             "updated": PRIVACY_UPDATED,
         },
     )
@@ -123,7 +138,7 @@ def _purge_application(app: RiderApplication, now: datetime) -> None:
     _delete_paths(list((app.photos or {}).values()))
     app.photos = {}
     app.name = REMOVED
-    app.permit_number = app.national_id = app.plate = None
+    app.permit_number = app.national_id = None
     app.home_area = app.guarantor_name = app.guarantor_phone = None
     app.purged_at = now
 
@@ -255,7 +270,7 @@ def describe(session: Session, phone: str) -> str:
     if rider:
         lines.append(
             f"Rider: {rider.name}; permit {rider.permit_number or '-'}; ID {rider.national_id or '-'}; "
-            f"plate {rider.plate or '-'}; lives in {rider.home_area or '-'}; "
+            f"lives in {rider.home_area or '-'}; "
             f"guarantor {rider.guarantor_name or '-'} {rider.guarantor_phone or ''}".rstrip()
         )
         shifts = session.execute(select(func.count(Shift.id)).where(Shift.rider_id == rider.id)).scalar_one()
@@ -268,6 +283,14 @@ def describe(session: Session, phone: str) -> str:
     ).scalar_one()
     if applications:
         lines.append(f"Rider applications (with ID photos): {applications}")
+    signups = list(session.execute(select(Signup).where(Signup.phone == phone).order_by(Signup.id)).scalars())
+    for signup in signups:
+        lines.append(
+            f"Website sign-up ({signup.kind}): {signup.name}"
+            + (f"; shop {signup.shop_name}" if signup.shop_name else "")
+            + (f"; sells {signup.sells}" if signup.sells else "")
+            + (f"; area {signup.area}" if signup.area else "")
+        )
     lines.append(f"Deliveries to this number: {as_customer}")
     lines.append(f"Receipts addressed to it: {receipts} (kept: financial records)")
     lines.append(f"Mobile Money payments from it: {deposits} (kept: financial records)")
@@ -321,7 +344,7 @@ def forget(session: Session, phone: str, now: datetime | None = None) -> str:
         done.append(f"shop {merchant.shop_name}: closed, owner and pickup details, ID and product photos removed")
     if rider:
         rider.name = REMOVED
-        rider.permit_number = rider.national_id = rider.plate = None
+        rider.permit_number = rider.national_id = None
         rider.home_area = rider.guarantor_name = rider.guarantor_phone = None
         rider.active = rider.on_shift = False
         rider.phone = f"removed-r{rider.id}"
@@ -347,6 +370,9 @@ def forget(session: Session, phone: str, now: datetime | None = None) -> str:
             app.status, app.decided_at, app.reason = ApplicationStatus.REJECTED, now, "data deleted on request"
     if applications:
         done.append(f"{len(applications)} rider application(s): details and ID photos deleted")
+    signups = session.execute(delete(Signup).where(Signup.phone == phone)).rowcount
+    if signups:
+        done.append(f"{signups} website sign-up(s) deleted")
     messages = session.execute(update(WebhookEvent).where(_mentions(phone)).values(raw=PURGED)).rowcount
     if messages:
         done.append(f"{messages} stored WhatsApp message(s) deleted")

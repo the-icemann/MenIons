@@ -1,6 +1,8 @@
-"""Applying to ride with Menions, on WhatsApp: privacy notice, name, permit, NIN, plate (only
-while own bikes are allowed, OWN_BIKES_ALLOWED; otherwise every rider rides a company bike), photos of the permit and ID and a selfie, then submit. The office
-reviews it (a link to app/riders.py's review page) and approves with /rider approve.
+"""Applying to ride with Menions, on WhatsApp: the terms (app/bots/terms.py: the job, what's
+needed, what we record, bike GPS included), name, permit, NIN, home area, guarantor, photos of the
+permit, ID and LC1 letter and a selfie, then submit. No number plate: riders work on Menions bikes
+only. The office reviews it (a link to app/riders.py's review page) and approves with
+/rider approve.
 
 Reached from the welcome a new number gets (app/bots/merchant.py handle_unknown).
 """
@@ -10,13 +12,13 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app import riders, shifts
+from app.bots import terms
 from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, step_of, text_of
-from app.config import get_settings
 from app.events import InboundEvent, MediaReceived
 from app.messaging import save_media
 from app.models import Conversation
 from app.phones import InvalidPhone, normalize_phone
-from app.privacy import discard_context_files, privacy_link
+from app.privacy import discard_context_files
 
 KEYWORDS = frozenset({"rider", "ride", "apply", "boda", "job", "jobs", "work"})
 PHOTO_STEPS = {
@@ -31,17 +33,13 @@ PHOTO_STEPS = {
 }
 
 
-def welcome(phone: str) -> str:
-    return (
-        "Ride with Menions 🛵\n\n"
-        "We'll ask for your name, driving permit, National ID, where you live, a guarantor, photos of your "
-        "permit, ID and LC1 letter, and a selfie. "
-        "The office checks them before your first shift.\n\n"
-        "We keep these details and photos to check who you are, and call your guarantor. If one of our bikes "
-        "isn't returned, we give them to Spiro and the police. When you're on shift we also keep your shift times, "
-        "your jobs, photos of the bike you hand back, and your location *each time you open a check-in link* "
-        f"(never in the background). Details: {privacy_link()}\n\nTap *I agree* to start."
-    )
+AGREE_BUTTONS = [("app:agree", "I agree"), ("app:no", "Not now")]
+
+
+def show_terms(out, phone: str) -> None:
+    """The terms in full, then the *I agree* button."""
+    out.text(phone, terms.rider_terms())
+    out.buttons(phone, terms.RIDER_AGREE, AGREE_BUTTONS)
 
 
 def wants_to_apply(session: Session, event: InboundEvent, conversation: Conversation) -> bool:
@@ -60,8 +58,7 @@ def _summary(c: dict) -> str:
     return (
         "Please check:\n"
         f"Name: {c['name']}\nDriving permit: {c['permit']}\nNIN: {c['nin']}\n"
-        + (f"Number plate: {c.get('plate') or 'no own bike'}\n" if get_settings().own_bikes_allowed else "")
-        + f"Lives in: {c['home_area']}\n"
+        f"Lives in: {c['home_area']}\n"
         f"Guarantor: {c['guarantor_name']}, {local_phone(c['guarantor_phone'])}\n"
         "Photos: permit ✅ ID ✅ selfie ✅ LC1 letter ✅"
     )
@@ -85,15 +82,13 @@ def handle(session: Session, event: InboundEvent, conversation: Conversation) ->
         discard_context_files(conversation)  # photos from an unfinished application
         clear(conversation)
         go(conversation, "app:agree")
-        out.buttons(phone, welcome(phone), [("app:agree", "I agree"), ("app:no", "Not now")])
+        show_terms(out, phone)
         return
 
     step, c = conversation.step, ctx(conversation)
     if step == "app:agree":
         if choice != "app:agree":
-            out.buttons(
-                phone, "Tap *I agree* to start your application.", [("app:agree", "I agree"), ("app:no", "Not now")]
-            )
+            out.buttons(phone, terms.RIDER_AGREE, AGREE_BUTTONS)
             return
         go(conversation, "app:name", privacy_at=event.received_at.isoformat(), photos={})
         out.text(phone, "What's your *full name*, as it is on your National ID?")
@@ -115,26 +110,7 @@ def handle(session: Session, event: InboundEvent, conversation: Conversation) ->
         if not riders.NIN.match(nin):
             out.text(phone, "A NIN has 14 letters and digits, like CM90001234ABCD. Please type it again.")
             return
-        if not get_settings().own_bikes_allowed:  # everyone rides one of our bikes
-            go(conversation, "app:home", nin=nin, plate=None)
-            out.text(phone, "Where do you *live*? Your village or zone and parish, like: Kisugu zone, Makindye.")
-            return
-        go(conversation, "app:plate", nin=nin)
-        out.buttons(
-            phone,
-            "Do you have your *own motorbike*? Type its number plate (like UFA123B).\n\n"
-            "No bike? Tap *No own bike*: you'll ride one of ours.",
-            [("app:noplate", "No own bike")],
-        )
-    elif step == "app:plate":
-        plate = None
-        if choice != "app:noplate":
-            plate = riders.clean(text)
-            if not riders.PLATE.match(plate):
-                out.buttons(phone, "A Ugandan plate starts with U, like UFA123B. Type it again, or:",
-                            [("app:noplate", "No own bike")])  # fmt: skip
-                return
-        go(conversation, "app:home", plate=plate)
+        go(conversation, "app:home", nin=nin)
         out.text(phone, "Where do you *live*? Your village or zone and parish, like: Kisugu zone, Makindye.")
     elif step == "app:home":
         if not 3 <= len(text) <= 120:
@@ -189,11 +165,11 @@ def handle(session: Session, event: InboundEvent, conversation: Conversation) ->
         shifts.notify_admins(
             session,
             f"🛵 New rider application: {application.name}, {local_phone(phone)}, "
-            f"plate {application.plate or 'none (company bike)'}, guarantor {application.guarantor_name} "
+            f"guarantor {application.guarantor_name} "
             f"{local_phone(application.guarantor_phone)}.\nReview: {riders.review_link(application)}\n"
             f"Then /rider approve {local_phone(phone).replace(' ', '')} or /rider reject {local_phone(phone).replace(' ', '')} reason",
         )
     else:
         clear(conversation)
-        out.buttons(phone, welcome(phone), [("app:agree", "I agree"), ("app:no", "Not now")])
+        show_terms(out, phone)
         go(conversation, "app:agree")

@@ -37,14 +37,28 @@ os.environ.update(
     PAWAPAY_CALLBACK_TOKEN="",
     DATA_RETENTION_DAYS="90",
     PRIVACY_CONTACT="",
-    # Most tests use own-bike riders as a shortcut; test_company_bikes_only.py runs with it off.
-    OWN_BIKES_ALLOWED="true",
 )
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
-from app import orders, plans  # noqa: E402
-from app.models import CheckIn, Media, Merchant, MerchantStatus, Order, OrderStatus, Rider  # noqa: E402
+from app import (  # noqa: E402
+    orders,
+    plans,
+    shifts,  # noqa: E402
+)
+from app.clock import kampala_date  # noqa: E402
+from app.models import (  # noqa: E402
+    Bike,
+    BikeCheck,
+    CheckIn,
+    Media,
+    Merchant,
+    MerchantStatus,
+    Order,
+    OrderStatus,
+    Rider,
+    Shift,
+)
 
 # Tuesday 10 Nov 2026, 12:00 in Kampala.
 T0 = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
@@ -125,12 +139,24 @@ def make_merchant(session, *, plan="weekly_gold", status=MerchantStatus.ACTIVE, 
 
 
 def make_rider(session, **kwargs) -> Rider:
+    """A rider. On shift (the default) and with no rostered bike given: on shift on a company bike
+    they have checked over, so they get jobs (riders work on Menions bikes only)."""
     kwargs.setdefault("privacy_accepted_at", T0)  # an existing rider who has accepted the notice
     kwargs.setdefault("on_shift", True)
-    kwargs.setdefault("own_bike", "bike_id" not in kwargs)  # something to ride: their own, or a rostered bike
+    ready = kwargs["on_shift"] and "bike_id" not in kwargs
     rider = Rider(name=kwargs.pop("name", "Musa K"), phone=phone(), **kwargs)
     session.add(rider)
     session.flush()
+    if ready:
+        bike = Bike(code=f"T-{next(_counter)}", active=True)
+        session.add(bike)
+        session.flush()
+        shift = Shift(rider_id=rider.id, bike_id=bike.id, kind=shifts.EXTRA, day=kampala_date(T0), started_at=T0,
+                      start_source="admin", last_activity_at=T0)  # fmt: skip
+        session.add(shift)
+        session.flush()
+        session.add(BikeCheck(bike_id=bike.id, rider_id=rider.id, shift_id=shift.id, kind="receive", at=T0))
+        session.flush()
     return rider
 
 

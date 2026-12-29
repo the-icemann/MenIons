@@ -25,11 +25,10 @@
   <tr><th scope="row">Status</th><td>{{ app.status }}{% if decided %} · {{ decided }}{% endif %}{% if app.reason %} · {{ app.reason }}{% endif %}</td></tr>
   <tr><th scope="row">Name</th><td>{{ app.name }}</td></tr>
   <tr><th scope="row">Phone</th><td>{{ app.phone }}</td></tr>
-  <tr><th scope="row">Driving permit</th><td>{{ app.permit_number or "-" }}</td></tr>
-  <tr><th scope="row">NIN</th><td>{{ app.national_id or "-" }}</td></tr>
-  <tr><th scope="row">Number plate</th><td>{{ app.plate or "none (will ride a company bike)" }}</td></tr>
-  <tr><th scope="row">Lives in</th><td>{{ app.home_area or "-" }}</td></tr>
-  <tr><th scope="row">Guarantor</th><td>{{ app.guarantor_name or "-" }}{% if app.guarantor_phone %} · {{ app.guarantor_phone }}{% endif %}</td></tr>
+  <tr><th scope="row">Driving permit</th><td>{{ p.permit_number or "-" }}</td></tr>
+  <tr><th scope="row">NIN</th><td>{{ p.national_id or "-" }}</td></tr>
+  <tr><th scope="row">Lives in</th><td>{{ p.home_area or "-" }}</td></tr>
+  <tr><th scope="row">Guarantor</th><td>{{ p.guarantor_name or "-" }}{% if p.guarantor_phone %} · {{ p.guarantor_phone }}{% endif %}</td></tr>
   <tr><th scope="row">Applied</th><td>{{ submitted }}</td></tr>
 </table>
 {% for kind, label in photos %}

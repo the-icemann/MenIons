@@ -31,11 +31,11 @@
 <div class="panel">
   <dl class="facts">
     <dt>Phone</dt><dd>{{ a.phone | phone }}</dd>
-    <dt>Driving permit</dt><dd>{{ a.permit_number or "-" }}</dd>
-    <dt>NIN</dt><dd>{{ a.national_id or "-" }}</dd>
-    <dt>Number plate</dt><dd>{{ a.plate or "none (will ride a company bike)" }}</dd>
-    <dt>Lives in</dt><dd>{{ a.home_area or "-" }}</dd>
-    <dt>Guarantor</dt><dd>{{ a.guarantor_name or "-" }}{% if a.guarantor_phone %} · <a href="tel:{{ a.guarantor_phone }}">{{ a.guarantor_phone | phone }}</a>{% endif %}</dd>
+    <dt>Driving permit</dt><dd>{{ p.permit_number or "-" }}</dd>
+    <dt>NIN</dt><dd>{{ p.national_id or "-" }}</dd>
+    <dt>Lives in</dt><dd>{{ p.home_area or "-" }}</dd>
+    <dt>Guarantor</dt><dd>{{ p.guarantor_name or "-" }}{% if p.guarantor_phone %} · <a href="tel:{{ p.guarantor_phone }}">{{ p.guarantor_phone | phone }}</a>{% endif %}</dd>
+    {% if p is not sameas a %}<dt>Kept on</dt><dd><a href="/admin/riders/{{ p.id }}">the rider's profile</a> <span class="small muted">(approving moved these details there)</span></dd>{% endif %}
     <dt>Applied</dt><dd>{{ a.submitted_at | when }}</dd>
   </dl>
 </div>

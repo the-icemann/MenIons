@@ -32,7 +32,8 @@ from app.models import (
 
 # The bot's questions, by the conversation step they wait on (the longest matching prefix wins).
 STEPS = {
-    "onb:welcome": "the welcome and privacy notice",
+    "onb:welcome": "the welcome",
+    "onb:terms": "the shop terms",
     "onb:shop": "the shop's name",
     "onb:owner": "the owner's name",
     "onb:sells": "what the shop sells",
@@ -46,12 +47,11 @@ STEPS = {
     "plan:choose": "choosing a plan",
     "plan:": "paying for the plan",
     "tin:": "the TIN",
-    "app:agree": "the privacy notice",
+    "app:agree": "the rider terms",
     "app:name": "their name",
     "app:nin": "their National ID number",
     "app:permit": "their driving permit number",
     "app:photo": "the document photos",
-    "app:plate": "the number plate",
     "app:home": "where they live",
     "app:g_": "the guarantor's details",
 }

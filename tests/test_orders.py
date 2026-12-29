@@ -11,6 +11,8 @@ from app.clock import utcnow
 from app.models import (
     Actor,
     AdminAlert,
+    Bike,
+    BikeCheck,
     EventKind,
     Merchant,
     MerchantStatus,
@@ -19,6 +21,7 @@ from app.models import (
     OrderStatus,
     Receipt,
     Rider,
+    Shift,
 )
 from app.orders import DropCodeRejected, InvalidTransition, TransitionConditionFailed, transition
 from tests.conftest import T0, add_photo, advance, arrive, book, make_merchant, make_rider, phone
@@ -423,5 +426,10 @@ def test_two_riders_accepting_at_once_exactly_one_wins(engine):
             conn.execute(text("SET LOCAL session_replication_role = replica"))
             conn.execute(OrderEvent.__table__.delete().where(OrderEvent.order_id == ids["order"]))
             conn.execute(Order.__table__.delete().where(Order.id == ids["order"]))
+            # make_rider put each on shift on a company bike: those go too.
+            bike_ids = list(conn.execute(select(BikeCheck.bike_id).where(BikeCheck.rider_id.in_(ids["riders"]))).scalars())
+            conn.execute(BikeCheck.__table__.delete().where(BikeCheck.rider_id.in_(ids["riders"])))
+            conn.execute(Shift.__table__.delete().where(Shift.rider_id.in_(ids["riders"])))
+            conn.execute(Bike.__table__.delete().where(Bike.id.in_(bike_ids)))
             conn.execute(Rider.__table__.delete().where(Rider.id.in_(ids["riders"])))
             conn.execute(Merchant.__table__.delete().where(Merchant.id == ids["merchant"]))

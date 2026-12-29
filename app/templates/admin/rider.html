@@ -20,7 +20,6 @@
       <dt>WhatsApp</dt><dd><a href="https://wa.me/{{ r.phone.lstrip('+') }}" target="_blank" rel="noopener">{{ r.phone | phone }}</a></dd>
       <dt>Driving permit</dt><dd>{{ r.permit_number or "-" }}</dd>
       <dt>NIN</dt><dd>{{ r.national_id or "-" }}</dd>
-      <dt>Own plate</dt><dd>{{ r.plate or "none" }}</dd>
       <dt>Company bike</dt><dd>{{ d.bike.code if d.bike else "none" }}{% if d.bike and d.bike.spiro_id %} <span class="small muted">(Spiro {{ d.bike.spiro_id }})</span>{% endif %}</dd>
       <dt>Rotation group</dt><dd>{{ r.rotation_group or "not rostered" }}</dd>
       <dt>Lives in</dt><dd>{{ r.home_area or "-" }}</dd>

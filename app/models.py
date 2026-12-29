@@ -279,20 +279,17 @@ class Rider(Base):
     phone: Mapped[str] = mapped_column(String(16), unique=True)
     on_shift: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
-    # Checked by the office before the rider is added (/rider add).
+    # Checked by the office before the rider is added (/rider add, or approving an application).
+    # The one copy of them: an approved application hands them over and keeps none.
     permit_number: Mapped[str | None] = mapped_column(String(32))
     national_id: Mapped[str | None] = mapped_column(String(32))
-    plate: Mapped[str | None] = mapped_column(String(16))
-    # The office lets this rider work on their own motorbike (/rider ownbike). Otherwise they get
-    # jobs only on a company bike they have checked over.
-    own_bike: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     documents_checked_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     documents_checked_by: Mapped[str | None] = mapped_column(Text)
     privacy_accepted_at: Mapped[datetime | None] = mapped_column(TZDateTime)
     created_at: Mapped[datetime] = mapped_column(TZDateTime, server_default=func.now())
     # The roster: the bike this rider shares and their rotation group. Group A rides the day
     # shift in the first fortnight from ROTATION_START, group B the evening shift; they swap
-    # every fortnight. No group: not rostered (works ad-hoc shifts without a company bike).
+    # every fortnight. No group: not rostered (works only when the office has them cover a shift).
     bike_id: Mapped[int | None] = mapped_column(ForeignKey("bikes.id"), index=True)
     rotation_group: Mapped[str | None] = mapped_column(String(1))
     # The office excused this rider from the GPS check-in for this Kampala day (/checkin waive).
@@ -322,7 +319,8 @@ class Bike(Base):
 
 class RiderApplication(Base):
     """Someone who applied on WhatsApp to ride with us. A Rider row is created only when an
-    admin approves it (/rider approve)."""
+    admin approves it (/rider approve). Approving moves the permit, NIN, home area and guarantor
+    to the rider: an approved application keeps only who applied, the decision and the photos."""
 
     __tablename__ = "rider_applications"
     __table_args__ = (
@@ -337,7 +335,6 @@ class RiderApplication(Base):
     name: Mapped[str] = mapped_column(Text)
     permit_number: Mapped[str | None] = mapped_column(String(32))
     national_id: Mapped[str | None] = mapped_column(String(32))
-    plate: Mapped[str | None] = mapped_column(String(16))
     home_area: Mapped[str | None] = mapped_column(Text)
     guarantor_name: Mapped[str | None] = mapped_column(Text)
     guarantor_phone: Mapped[str | None] = mapped_column(String(16))
