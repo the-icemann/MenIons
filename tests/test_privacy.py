@@ -172,3 +172,14 @@ def test_the_notice_covers_bike_gps_and_sign_ups(client):
     assert "GPS tracker" in page and "at all times" in page and "Spiro" in page
     assert "sign up on our website" in page and "about every 2 hours" in page
     assert "number plate" not in page.lower().replace("no number plate", "")
+
+
+def test_check_ins_turned_off_are_described_truthfully(client, monkeypatch):
+    from app.bots import terms
+
+    monkeypatch.setattr(get_settings(), "shift_location_minutes", 0)
+    assert privacy.checkin_when() == "when a shift starts"
+    for text in (terms.rider_terms(), terms.rider_first_job("Musa K"), client.get("/privacy").text):
+        assert "every 0" not in text and "when a shift starts" in text
+    monkeypatch.setattr(get_settings(), "shift_location_minutes", 90)
+    assert privacy.checkin_when() == "when a shift starts and about every 90 minutes during it"

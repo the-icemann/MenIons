@@ -573,3 +573,22 @@ def test_the_mobile_money_number_is_shown_as_people_dial_it(configured):
     from app.bots.merchant import _momo_number
 
     assert _momo_number(configured) == "0772 130581"
+
+
+def test_no_shop_registers_without_agreeing_to_the_terms(session):
+    shop = phone()
+    say(session, shop, "Hello")
+    out = tap(session, shop, "onb:restart")  # *Start again* on an old summary
+    assert "What is your *shop's name*" not in body(out) and ("onb:start", "I agree") in buttons(out, shop)
+    assert "What is your *shop's name*" not in body(tap(session, shop, "onb:restart"))  # still on the terms
+    assert "What is your *shop's name*" in body(tap(session, shop, "onb:start"))  # *I agree*
+    say(session, shop, "Kisementi Threads")
+    assert "What is your *shop's name*" in body(tap(session, shop, "onb:restart"))  # agreed: starts again
+
+
+def test_ride_with_us_still_works_from_the_shop_terms(session):
+    who = phone()
+    say(session, who, "Hello")
+    tap(session, who, "onb:terms")
+    out = tap(session, who, "app:apply")
+    assert ("app:agree", "I agree") in buttons(out, who) and "Ride with Menions" in body(out, who)

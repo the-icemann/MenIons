@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from app import merchants, plans, service_area
 from app.config import get_settings
-from app.privacy import checkin_every, privacy_link, terms_link
+from app.privacy import checkin_when, privacy_link, terms_link
 
 
 def _contact() -> str:
@@ -124,8 +124,8 @@ def rider_terms() -> str:
         "• Your shift times, when you arrive, the jobs you take, and photos of each parcel at pickup and at "
         "delivery.\n"
         "• Photos of the bike and its battery level at each handover.\n"
-        "• Your phone's location *only when you open a check-in link*: when a shift starts and about every "
-        f"{checkin_every()} during it, never in the background.\n"
+        f"• Your phone's location *only when you open a check-in link*: {checkin_when()}, never in the "
+        "background.\n"
         "• Each bike's GPS tracker (from Spiro, who supply the bikes) records where the bike is at all times. We "
         "use it to protect the bikes and to check movements during a shift.\n"
         "• These records show the work you did, and are used to review it.\n\n"
@@ -146,16 +146,18 @@ RIDER_AGREE = "Tap *I agree* to accept these terms and start your application."
 
 
 def rider_first_job(name: str) -> str:
-    """Before an approved rider's first job (also a rider the office added): what is recorded while
-    they work. Sent with the *I agree* button, so at most 1024 characters."""
+    """Before the first shift of a rider who hasn't agreed to our terms yet (privacy_accepted_at
+    unset): a rider the office added with /rider add. An applicant already agreed to rider_terms()
+    when applying, and approving keeps that agreement. Sent with the *I agree* button, so at most
+    1024 characters."""
     return (
         f"Welcome to Menions, {name}! 🛵\n\n"
         "Before your first shift, here is what we keep while you work:\n"
         "• Your name, phone number, driving permit, ID and the other details you gave us\n"
         "• Shift times, when you arrive, your jobs, and parcel photos at pickup and delivery\n"
         "• Bike photos and battery level at each handover\n"
-        "• Your phone's location only when you open a check-in link (when a shift starts and about every "
-        f"{checkin_every()}), never in the background\n"
+        f"• Your phone's location only when you open a check-in link ({checkin_when()}), never in the "
+        "background\n"
         "• The bike's GPS tracker, which records where the bike is at all times: we use it to protect the bike "
         "and check movements during a shift\n\n"
         "Shops and customers see your name and number while you carry their parcel. Your contract of employment "
