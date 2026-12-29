@@ -201,7 +201,8 @@ def test_approving_a_rider_application(web, session):
 def test_pages_show_riders_money_and_the_map(web, session):
     signed_in(web, session)
     now = utcnow()
-    rider = make_rider(session, name="Musa K")
+    rider = make_rider(session, name="Musa K", on_shift=False)
+    rider.on_shift = True  # on the shift below
     shift = Shift(rider_id=rider.id, kind="extra", day=now.date(), started_at=now, start_source="message",
                   last_activity_at=now)  # fmt: skip
     session.add(shift)

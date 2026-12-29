@@ -62,16 +62,12 @@ def buttons(out, who):
     return [b for m in out if m.phone == who for b in m.buttons]
 
 
-def apply_fully(session, applicant, provider, *, plate="UFA 123B"):
+def apply_fully(session, applicant, provider):
     tap(session, applicant, "app:apply")
     tap(session, applicant, "app:agree")
     say(session, applicant, "Musa Kato")
     say(session, applicant, "DL1234567")
     say(session, applicant, "cm90001234abcd")
-    if plate:
-        say(session, applicant, plate)
-    else:
-        tap(session, applicant, "app:noplate")
     say(session, applicant, "Kisugu zone, Makindye")
     say(session, applicant, "Nakato Sarah")
     say(session, applicant, "0701 234567")
@@ -91,16 +87,17 @@ def test_applying_from_first_message_to_approval(session, fake_provider):
     applicant = phone()
     out = say(session, applicant, "rider")  # the keyword works too
     assert "never in the background" in body(out) and ("app:agree", "I agree") in buttons(out, applicant)
+    terms = body(out)  # in full before they agree: the job, what they need, what's recorded
+    assert "contract of employment" in terms and "smartphone with WhatsApp" in terms
+    assert "GPS tracker" in terms and "at all times" in terms and "no own motorbikes" in terms
     tap(session, applicant, "app:agree")
     assert "first and last" in body(say(session, applicant, "Musa"))
     say(session, applicant, "Musa  Kato")
     assert "doesn't look like" in body(say(session, applicant, "x"))
     say(session, applicant, "dl1234567")
     assert "14 letters" in body(say(session, applicant, "123"))
-    say(session, applicant, "CM90001234ABCD")
-    assert "starts with U" in body(say(session, applicant, "KAA123"))
-    out = tap(session, applicant, "app:noplate")
-    assert "Where do you *live*" in body(out)
+    out = say(session, applicant, "CM90001234ABCD")
+    assert "Where do you *live*" in body(out)  # no number plate: riders work on our bikes only
     say(session, applicant, "Kisugu zone,   Makindye")
     assert "first and last" in body(say(session, applicant, "Sarah"))
     say(session, applicant, "Nakato Sarah")
@@ -113,7 +110,7 @@ def test_applying_from_first_message_to_approval(session, fake_provider):
     photo(session, applicant, fake_provider)
     assert "LC1 introduction letter" in body(photo(session, applicant, fake_provider))
     out = photo(session, applicant, fake_provider)
-    assert "Number plate: no own bike" in body(out) and "Guarantor: Nakato Sarah, 0701 234567" in body(out)
+    assert "plate" not in body(out).lower() and "Guarantor: Nakato Sarah, 0701 234567" in body(out)
     assert "LC1 letter ✅" in body(out)
     out = tap(session, applicant, "app:submit")
     assert "Application sent" in body(out, applicant)
@@ -121,7 +118,7 @@ def test_applying_from_first_message_to_approval(session, fake_provider):
     assert "New rider application: Musa Kato" in admin_text and "https://menions.test/a/" in admin_text
 
     application = session.execute(select(RiderApplication).where(RiderApplication.phone == applicant)).scalar_one()
-    assert application.status == ApplicationStatus.SUBMITTED and application.plate is None
+    assert application.status == ApplicationStatus.SUBMITTED
     assert (application.permit_number, application.national_id) == ("DL1234567", "CM90001234ABCD")
     assert set(application.photos) == {"permit", "id", "selfie", "lc1"}
     assert (application.home_area, application.guarantor_phone) == ("Kisugu zone, Makindye", "+256701234567")
@@ -136,6 +133,11 @@ def test_applying_from_first_message_to_approval(session, fake_provider):
     assert rider.documents_checked_by == ADMIN and rider.privacy_accepted_at == application.privacy_accepted_at
     assert rider.national_id == "CM90001234ABCD" and application.status == ApplicationStatus.APPROVED
     assert (rider.guarantor_name, rider.home_area) == ("Nakato Sarah", "Kisugu zone, Makindye")
+    # One copy: approving moved the details to the rider, and the application keeps none of them.
+    assert rider.permit_number == "DL1234567" and rider.guarantor_phone == "+256701234567"
+    assert application.permit_number is application.national_id is application.home_area is None
+    assert application.guarantor_name is application.guarantor_phone is None
+    assert application.name == "Musa Kato" and set(application.photos) == {"permit", "id", "selfie", "lc1"}
     assert router.resolve_role(session, applicant) == Role.RIDER
     assert "no application waiting" in body(say(session, ADMIN, f"/rider approve {applicant}"))
 
@@ -162,7 +164,8 @@ def test_the_review_page_needs_the_token(session, client, fake_provider):
     apply_fully(session, applicant, fake_provider)
     application = session.execute(select(RiderApplication).where(RiderApplication.phone == applicant)).scalar_one()
     page = client.get(f"/a/{application.id}?k={application.review_token}")
-    assert page.status_code == 200 and "Musa Kato" in page.text and "UFA123B" in page.text
+    assert page.status_code == 200 and "Musa Kato" in page.text and "CM90001234ABCD" in page.text
+    assert "plate" not in page.text.lower()
     assert "Nakato Sarah" in page.text and "LC1 letter" in page.text
     assert f"/rider approve {applicant}" in page.text
     photo_page = client.get(f"/a/{application.id}/photo/selfie?k={application.review_token}")
@@ -196,7 +199,7 @@ def test_photos_of_an_unfinished_application_are_deleted(session, fake_provider)
     applicant = phone()
     tap(session, applicant, "app:apply")
     tap(session, applicant, "app:agree")
-    for words in ("Musa Kato", "DL1234567", "CM90001234ABCD", "UFA123B", "Kisugu", "Nakato Sarah", "0701234567"):
+    for words in ("Musa Kato", "DL1234567", "CM90001234ABCD", "Kisugu", "Nakato Sarah", "0701234567"):
         say(session, applicant, words)
     photo(session, applicant, fake_provider)
     photo(session, applicant, fake_provider)
@@ -211,7 +214,7 @@ def test_photos_of_an_unfinished_application_are_deleted(session, fake_provider)
         who = phone()
         tap(session, who, "app:apply")
         tap(session, who, "app:agree")
-        for words in ("Musa Kato", "DL1234567", "CM90001234ABCD", "UFA123B", "Kisugu", "Nakato Sarah", "0701234567"):
+        for words in ("Musa Kato", "DL1234567", "CM90001234ABCD", "Kisugu", "Nakato Sarah", "0701234567"):
             say(session, who, words)
         photo(session, who, fake_provider)
         files = list(session.get(Conversation, who).context["photos"].values())

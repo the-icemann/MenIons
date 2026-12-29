@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app import messaging, privacy
 from app.config import get_settings
-from app.models import Conversation, Media, OrderStatus, Receipt, Rider, WebhookEvent
+from app.models import Conversation, Media, OrderStatus, Receipt, Rider, Signup, WebhookEvent
 from app.whatsapp.fake import FakeProvider
 from tests.conftest import T0, add_photo, advance, book, make_merchant, make_rider
 from tests.test_bots import ADMIN, body, buttons, rows, say, tap
@@ -106,7 +106,7 @@ def test_mydata_and_forget_for_a_customer(session, tmp_path, monkeypatch):
 
 
 def test_forget_closes_a_rider_account(session):
-    rider = make_rider(session, permit_number="DL1", national_id="CM90001234ABCD", plate="UFA123B")
+    rider = make_rider(session, permit_number="DL1", national_id="CM90001234ABCD")
     phone = rider.phone
     reply = privacy.forget(session, phone, T0)
     assert "rider account" in reply
@@ -136,16 +136,13 @@ def test_a_merchant_can_add_and_remove_a_tin(session):
 
 def test_rider_documents_are_required_and_checked(session):
     usage = body(say(session, ADMIN, "/rider add 0772333444 Musa K"), ADMIN)
-    assert "PERMIT-NO NIN PLATE" in usage
-    assert "national ID" in body(say(session, ADMIN, "/rider add 0772333444 DL1234567 123 UFA123B Musa K"), ADMIN)
-    assert "number plate" in body(
-        say(session, ADMIN, "/rider add 0772333444 DL1234567 CM90001234ABCD KBZ123 Musa"), ADMIN
-    )
+    assert "PERMIT-NO NIN Name" in usage and "PLATE" not in usage
+    assert "national ID" in body(say(session, ADMIN, "/rider add 0772333444 DL1234567 123 Musa K"), ADMIN)
     assert session.execute(select(Rider)).first() is None
-    say(session, ADMIN, "/rider add 0772333444 dl1234567 cm90001234abcd ufa123b Musa K")
+    say(session, ADMIN, "/rider add 0772333444 dl1234567 cm90001234abcd Musa K")
     rider = session.execute(select(Rider)).scalar_one()
-    assert (rider.permit_number, rider.national_id, rider.plate, rider.documents_checked_by) == (
-        "DL1234567", "CM90001234ABCD", "UFA123B", ADMIN,
+    assert (rider.name, rider.permit_number, rider.national_id, rider.documents_checked_by) == (
+        "Musa K", "DL1234567", "CM90001234ABCD", ADMIN,
     )  # fmt: skip
 
 
@@ -157,3 +154,21 @@ def test_a_failed_delivery_nobody_rescheduled_is_cleaned_up_and_forgettable(sess
     assert privacy.purge_old_data(session, T0 + timedelta(days=91))["orders"] == 1
     assert order.drop_lat is None and order.purged_at is not None
     assert "1 delivery(ies)" in privacy.forget(session, order.customer_phone, T0)
+
+
+def test_website_sign_ups_are_shown_and_forgotten_on_request(session):
+    who = "+256701777888"
+    session.add(Signup(kind="shop", name="Akello Grace", phone=who, shop_name="Kisementi Threads", sells="Clothes",
+                       area="Kisementi", agreed_at=T0, created_at=T0))  # fmt: skip
+    session.flush()
+    held = privacy.describe(session, who)
+    assert "Website sign-up (shop): Akello Grace; shop Kisementi Threads" in held
+    assert "website sign-up(s) deleted" in privacy.forget(session, who, T0)
+    assert session.execute(select(Signup).where(Signup.phone == who)).first() is None
+
+
+def test_the_notice_covers_bike_gps_and_sign_ups(client):
+    page = client.get("/privacy").text
+    assert "GPS tracker" in page and "at all times" in page and "Spiro" in page
+    assert "sign up on our website" in page and "about every 2 hours" in page
+    assert "number plate" not in page.lower().replace("no number plate", "")

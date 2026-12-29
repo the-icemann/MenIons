@@ -25,23 +25,41 @@
   <p class="muted">{{ company.name }}{% if company.address %} · {{ company.address }}{% endif %}{% if company.tin %} · TIN {{ company.tin }}{% endif %}</p>
 </header>
 
-<p>{{ company.name }} delivers parcels for shops in Kampala, booked on WhatsApp. This notice explains what
-personal data we hold, why, and for how long, as the Data Protection and Privacy Act, 2019 requires.</p>
+<p>{{ company.name }} delivers parcels for shops in Kampala, booked on WhatsApp, with riders we employ on
+{{ company.name }} electric bikes. This notice explains what personal data we hold, why, and for how long, as the
+Data Protection and Privacy Act, 2019 requires. Shops and riders are shown the same points on WhatsApp before
+they agree and give us anything{% if terms_url %}; our <a href="{{ terms_url }}">terms of service</a> have the rest{% endif %}.</p>
 
 <h2>What we collect and why</h2>
 <table>
   <tr><th scope="col">Who</th><th scope="col">What</th><th scope="col">Why</th></tr>
-  <tr><td>Shops</td><td>Shop name, owner's name, phone number, what you sell, pickup location and directions, your TIN if you give it, plan payments; the name, ID number and a photo of the ID of the shop's owner or the person who represents them</td><td>To run your account, send riders to you, take plan payments and issue tax receipts; the ID, to know who is behind each shop, seen only by our office and given to the police only if a delivery is linked to a crime</td></tr>
+  <tr><td>Shops</td><td>Shop name, owner's name, phone number, what you sell, about how many deliveries you send a day,
+      pickup location and directions, 1 to 3 photos of what you sell, your TIN if you give it, plan payments; the name,
+      ID number and a photo of the ID of the shop's owner or the person who represents them</td><td>To run your
+      account, send riders to you, recommend a plan, take plan payments and issue tax receipts; the product photos, to
+      check what you sell before your shop goes live; the ID, to know who is behind each shop, seen only by our office
+      and given to the police only if a delivery is linked to a crime</td></tr>
   <tr><td>Customers of a shop</td><td>Your name and phone number (given to us by the shop), the delivery location and directions you share, your delivery code</td><td>Only to deliver the parcel the shop sent you</td></tr>
   <tr><td>Riders</td><td>Name, phone number, driving permit number, national ID number, where you live,
       your guarantor's name and phone number, and the photos of your permit, ID, LC1 letter and face you send when you
-      apply</td><td>To check who you are before you ride for us, and to recover our bikes if one isn't returned</td></tr>
+      apply. We keep one copy: once you're approved, these details move from your application to your rider record.
+      No number plate: our riders work on our bikes only</td><td>To check who you are before you work for us, to
+      employ you, and to recover our bikes if one isn't returned</td></tr>
   <tr><td>Riders' guarantors</td><td>Name and phone number, given to us by the rider</td><td>To confirm the rider's
       identity, and to reach the rider if one of our bikes isn't returned</td></tr>
-  <tr><td>Riders on shift</td><td>When your shifts start and end, the jobs you take, the bike you ride, photos of the bike and
-      its battery level at each handover, and your phone's location <strong>each time you open a check-in link</strong>,
-      which we send when a shift starts and about every two hours during it (never in the background)</td><td>To run the roster, know who has which bike, show deliveries were made, and
-      check riders are where they say they are</td></tr>
+  <tr><td>Riders on shift</td><td>When your shifts start and end, when you arrive, the jobs you take, the bike you ride, photos of
+      the bike and its battery level at each handover, and your phone's location <strong>each time you open a check-in
+      link</strong>, which we send when a shift starts and about every {{ checkin_every }} during it (never in the
+      background)</td><td>To run the roster, know who has which bike, show deliveries were made, check riders are
+      where they say they are, and review each rider's work</td></tr>
+  <tr><td>Our bikes</td><td>Each bike has a GPS tracker, from Spiro, who supply the bikes. It records where the bike is
+      <strong>at all times</strong>, on shift or not, so while you ride it, it shows where you are. The tracker's
+      records are held by Spiro; we see them through Spiro</td><td>To protect the bikes (find, lock or recover one that is
+      missing), and to check a bike's movements during a shift, for example when a delivery or a shift's times are in
+      question</td></tr>
+  <tr><td>People who sign up on our website</td><td>Your name, phone number, whether you want to start as a shop or a
+      rider, and for a shop its name, what it sells and its area</td><td>To contact you on WhatsApp and set you up, as
+      you asked when you ticked the box</td></tr>
   <tr><td>Everyone</td><td>The WhatsApp messages you send us, and photos of parcels at pickup and delivery</td><td>To run the service and settle disputes about a delivery</td></tr>
 </table>
 
@@ -51,8 +69,9 @@ personal data we hold, why, and for how long, as the Data Protection and Privacy
   <li>The shop sees the progress of its own deliveries.</li>
   <li>Service providers that carry the data for us: Meta (WhatsApp) and Kapso for messages, pawaPay and the
       mobile networks for payments, and our hosting provider. Some of them store data outside Uganda.</li>
-  <li>If one of our bikes isn't returned, we give the rider's details and last check-in location to Spiro (who make
-      and track the bikes) and to the police.</li>
+  <li>Spiro, who supply our bikes, run the bikes' GPS trackers and hold their location records.</li>
+  <li>If one of our bikes isn't returned, we give the rider's details, their guarantor's and the rider's last check-in
+      location to Spiro and to the police.</li>
   <li>The Uganda Revenue Authority receives the details on each tax receipt (EFRIS).</li>
 </ul>
 <p>We do not sell personal data or use it for advertising.</p>
@@ -63,7 +82,13 @@ personal data we hold, why, and for how long, as the Data Protection and Privacy
       <strong>{{ retention_days }} days</strong> after a delivery is finished.</li>
   <li>Riders' exact check-in locations are kept <strong>{{ checkin_exact_days }} days</strong>, then rounded to about a
       kilometre. Applications we turn down, with their photos, are deleted after {{ retention_days }} days.</li>
-  <li>Shift times, job records and bike handovers are kept as business records.</li>
+  <li>Shops we turn down: their product photos and the ID of the person behind them are deleted after
+      {{ retention_days }} days.</li>
+  <li>The bikes' GPS records are kept by Spiro, under Spiro's own terms; we keep a location from them only when we
+      need it, such as for a missing bike or a disputed delivery.</li>
+  <li>Website sign-ups are kept as the record of your request and your agreement to be contacted, until you ask us
+      to delete them.</li>
+  <li>Shift times, job records and bike handovers are kept as business and employment records.</li>
   <li>Receipts are financial records. They cannot be changed or deleted and are kept for as long as tax law
       requires.</li>
   <li>Payment records are kept for the same reason.</li>

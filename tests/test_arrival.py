@@ -16,6 +16,7 @@ from tests.test_shifts import (  # noqa: F401
     body,
     buttons,
     fake_provider,
+    go_on,
     kla,
     make_bike,
     open_shift,
@@ -84,7 +85,7 @@ def test_each_rider_is_asked_an_hour_before_their_own_shift(session, two):
 
 
 def test_a_rider_not_on_the_roster_is_not_asked(session):
-    make_rider(session, on_shift=False, own_bike=False)
+    make_rider(session, on_shift=False)
     assert watch(session, "06:00") == []
 
 
@@ -204,7 +205,7 @@ def test_no_location_link_while_carrying_a_parcel(session, two):
 
 def test_an_expired_link_is_replaced_in_soft_mode_too(session):
     rider = make_rider(session, on_shift=False)
-    tap(session, rider.phone, "r:on", at("07:30"))
+    go_on(session, rider, at("07:30"))
     assert "/c/" not in body(say(session, rider.phone, "ok", at("08:00")))
     assert "/c/" in body(say(session, rider.phone, "the link expired", at("11:00")))
 
@@ -240,13 +241,11 @@ def test_the_office_can_excuse_a_wrong_position(session, two, monkeypatch):
 
 
 def test_no_jobs_without_something_to_ride(session):
-    rider = make_rider(session, on_shift=False, own_bike=False, plate="UEX123A")
+    rider = make_rider(session, on_shift=False)
     out = tap(session, rider.phone, "r:on", at("09:00"))
     assert open_shift(session, rider) is None and "no bike or shifts yet" in body(out)
     assert "isn't rostered now" in body(say(session, ADMIN, f"/startshift {rider.phone}", at("09:01")), ADMIN)
-    say(session, ADMIN, f"/rider ownbike {rider.phone} on", at("09:02"))
-    tap(session, rider.phone, "r:on", at("09:03"))
-    assert shifts.can_get_offers(session, rider, at("09:04"))
+    assert not shifts.can_get_offers(session, rider, at("09:02"))
 
 
 def test_an_unsafe_bike_stops_jobs_until_the_office_says_fixed(session, two):

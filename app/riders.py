@@ -27,7 +27,9 @@ from app.models import ApplicationStatus, Rider, RiderApplication
 
 NIN = re.compile(r"^[A-Z0-9]{14}$")
 PERMIT = re.compile(r"^[A-Z0-9/-]{4,32}$")
-PLATE = re.compile(r"^U[A-Z0-9]{4,9}$")  # old (UFA123B) and new digital plates
+PLATE = re.compile(r"^U[A-Z0-9]{4,9}$")  # a bike's plate (/bike add): old (UFA123B) and new digital
+# What approving moves from the application to the rider, the one copy kept of them.
+MOVED_ON_APPROVAL = ("permit_number", "national_id", "home_area", "guarantor_name", "guarantor_phone")
 PHOTO_KINDS = {"permit": "Driving permit", "id": "National ID", "selfie": "Selfie", "lc1": "LC1 letter"}
 
 
@@ -59,6 +61,16 @@ def latest_approved(session: Session, phone: str) -> RiderApplication | None:
     )
 
 
+def details_of(session: Session, app: RiderApplication) -> RiderApplication | Rider:
+    """Where an application's permit, NIN, home area and guarantor are: on the application until
+    it is approved, then on the rider it became."""
+    if app.status == ApplicationStatus.APPROVED:
+        rider = session.execute(select(Rider).where(Rider.phone == app.phone)).scalar_one_or_none()
+        if rider is not None:
+            return rider
+    return app
+
+
 def review_link(app: RiderApplication) -> str:
     return f"{get_settings().public_base_url.rstrip('/')}/a/{app.id}?k={app.review_token}"
 
@@ -70,7 +82,6 @@ def submit(session: Session, phone: str, details: dict, at: datetime) -> RiderAp
         name=details["name"],
         permit_number=details["permit"],
         national_id=details["nin"],
-        plate=details.get("plate"),
         home_area=details["home_area"],
         guarantor_name=details["guarantor_name"],
         guarantor_phone=details["guarantor_phone"],
@@ -93,9 +104,9 @@ def approve(session: Session, app: RiderApplication, admin: str, at: datetime) -
         rider = Rider(phone=app.phone, name=app.name, on_shift=False, active=True)
         session.add(rider)
     rider.name, rider.active = app.name, True
-    rider.permit_number, rider.national_id, rider.plate = app.permit_number, app.national_id, app.plate
-    rider.home_area = app.home_area
-    rider.guarantor_name, rider.guarantor_phone = app.guarantor_name, app.guarantor_phone
+    for field in MOVED_ON_APPROVAL:  # handed over, not copied: the rider holds the one copy
+        setattr(rider, field, getattr(app, field))
+        setattr(app, field, None)
     rider.documents_checked_at, rider.documents_checked_by = at, admin
     rider.privacy_accepted_at = app.privacy_accepted_at
     app.status, app.decided_at, app.decided_by = ApplicationStatus.APPROVED, at, admin
@@ -152,6 +163,7 @@ def review_page(request: Request, app_id: int, k: str = Query(default=""), sessi
         "application.html",
         {
             "app": app,
+            "p": details_of(session, app),
             "submitted": format_kampala(app.submitted_at),
             "decided": format_kampala(app.decided_at) if app.decided_at else None,
             "photos": photos,

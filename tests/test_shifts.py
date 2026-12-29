@@ -85,6 +85,21 @@ def open_shift(session, rider):
     return shifts.open_shift(session, rider)
 
 
+_extra_bikes = itertools.count(1)
+
+
+def go_on(session, rider, at):
+    """A shift outside the roster (an *extra* shift), on a company bike the rider has checked over.
+    There are no own motorbikes: the rider has a Menions bike or no jobs."""
+    tap(session, rider.phone, "r:on", at)  # they've written to us: replies reach them (no bike, so no shift yet)
+    started = shifts.start_shift(session, rider, at, "admin")
+    bike = make_bike(session, code=f"EV-X{next(_extra_bikes)}", plate=None)
+    started.shift.bike_id = bike.id
+    session.add(BikeCheck(bike_id=bike.id, rider_id=rider.id, shift_id=started.shift.id, kind="receive", at=at))
+    session.flush()
+    return started.shift
+
+
 # --- The roster -------------------------------------------------------------------------------
 
 
@@ -145,19 +160,17 @@ def test_no_auto_start_outside_the_riders_own_slot(session):
     # The button gives neither the bike nor, without one of their own, a shift.
     tap(session, rider.phone, "r:on", kla(f"{DAY1} 16:01"))
     assert open_shift(session, rider) is None
-    rider.own_bike = True
-    other = make_rider(session, on_shift=False, name="Okello P")
+    other = make_rider(session, on_shift=False, name="Okello P")  # no bike: no own motorbikes either
     tap(session, other.phone, "r:on", kla(f"{DAY1} 16:01"))
-    shift = open_shift(session, other)
-    assert shift.kind == "extra" and shift.bike_id is None and shift.start_source == "button"
+    assert open_shift(session, other) is None
 
 
 def test_a_message_never_starts_a_shift(session):
-    rider = make_rider(session, on_shift=False)  # on their own motorbike
+    rider = make_rider(session, on_shift=False)  # not rostered, so no bike
     say(session, rider.phone, "Thank you!", kla(f"{DAY1} 09:00"))
     assert open_shift(session, rider) is None
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:01"))
-    assert open_shift(session, rider).kind == "extra"
+    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:01"))  # nor the button, without a bike
+    assert open_shift(session, rider) is None
     rostered_rider = rostered(session, make_bike(session), "A")
     out = say(session, rostered_rider.phone, "I'm sick and can't come today", kla(f"{DAY1} 06:41"))
     assert open_shift(session, rostered_rider) is None
@@ -180,24 +193,19 @@ def test_not_working_undoes_the_start_and_isnt_restarted_by_the_next_message(ses
 
 def test_messages_keep_the_shift_active(session):
     rider = make_rider(session, on_shift=False)
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
+    go_on(session, rider, kla(f"{DAY1} 09:00"))
     say(session, rider.phone, "menu", kla(f"{DAY1} 10:30"))
     assert open_shift(session, rider).last_activity_at == kla(f"{DAY1} 10:30")
-
-
-def test_a_rider_already_on_shift_from_before_gets_a_shift_row_quietly(session):
-    rider = make_rider(session)  # on_shift=True, no shift row
-    out = tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
-    shift = open_shift(session, rider)
-    assert shift is not None and "check in" not in body(out).lower()
-    assert session.execute(select(CheckIn).where(CheckIn.shift_id == shift.id)).scalar_one_or_none() is None
 
 
 # --- GPS check-in -----------------------------------------------------------------------------
 
 
 def _start(session, rider, at):
-    tap(session, rider.phone, "r:here" if rider.rotation_group else "r:on", at)
+    if rider.rotation_group:
+        tap(session, rider.phone, "r:here", at)
+    else:
+        go_on(session, rider, at)
     shift = open_shift(session, rider)
     return shift, session.execute(select(CheckIn).where(CheckIn.shift_id == shift.id)).scalar_one()
 
@@ -304,7 +312,7 @@ def test_handing_back_the_bike_and_the_next_rider_reporting_a_problem(session):
 
 def test_no_going_off_shift_with_jobs_in_progress(session):
     rider = make_rider(session, on_shift=False)
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
+    go_on(session, rider, kla(f"{DAY1} 09:00"))
     advance(session, book(session, make_merchant(session)), rider, S.PICKED_UP)
     assert "in progress" in body(tap(session, rider.phone, "r:off", kla(f"{DAY1} 10:00")))
     assert "in progress" in body(tap(session, rider.phone, "r:notworking", kla(f"{DAY1} 10:00")))
@@ -415,7 +423,7 @@ def test_a_rostered_shift_is_not_idle_before_its_end(session):
 
 def test_idle_shifts_close_at_the_last_activity(session):
     rider = make_rider(session, on_shift=False)
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
+    go_on(session, rider, kla(f"{DAY1} 09:00"))
     shift = open_shift(session, rider)
     shifts.watch(session, kla(f"{DAY1} 10:30"))
     assert shift.ended_at is None
@@ -425,13 +433,13 @@ def test_idle_shifts_close_at_the_last_activity(session):
 
 def test_shifts_left_open_close_after_the_working_day(session):
     rider = make_rider(session, on_shift=False)
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 20:00"))
+    go_on(session, rider, kla(f"{DAY1} 20:00"))
     say(session, rider.phone, "menu", kla(f"{DAY1} 20:50"))
     shift = open_shift(session, rider)
     shifts.watch(session, kla(f"{DAY1} 21:01"))
     assert shift.end_reason == "day_end" and shift.ended_at == kla(f"{DAY1} 20:50")
     # A shift deliberately started in quiet hours is left alone until it goes idle.
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 21:30"))
+    go_on(session, rider, kla(f"{DAY1} 21:30"))
     shifts.watch(session, kla(f"{DAY1} 22:00"))
     assert open_shift(session, rider) is not None
 
@@ -496,7 +504,7 @@ def test_the_shifts_report(session):
 
 def test_rider_events_are_append_only(session):
     rider = make_rider(session, on_shift=False)
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
+    go_on(session, rider, kla(f"{DAY1} 09:00"))
     with pytest.raises(DBAPIError), session.begin_nested():
         session.execute(text("UPDATE rider_events SET kind = 'x'"))
 
@@ -654,9 +662,8 @@ def test_a_shift_the_system_closes_is_overdue_from_its_scheduled_end_not_the_las
 
 def test_an_extra_shift_becomes_the_rostered_one_on_arrival(session):
     bike = make_bike(session)
-    rider = rostered(session, bike, "B")  # evening rider who also has a motorbike
-    rider.own_bike = True
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
+    rider = rostered(session, bike, "B")  # evening rider with an extra shift (no bike) left open
+    shifts.start_shift(session, rider, kla(f"{DAY1} 09:00"), "admin")
     assert open_shift(session, rider).kind == "extra"
     take_outbox(session)
     shifts.watch(session, kla(f"{DAY1} 13:00"))
@@ -734,7 +741,7 @@ def test_after_a_delivery_the_rider_is_offered_the_nearest_waiting_job(session):
     from app.models import Merchant
 
     rider = make_rider(session, on_shift=False)
-    tap(session, rider.phone, "r:on", kla(f"{DAY1} 09:00"))
+    go_on(session, rider, kla(f"{DAY1} 09:00"))
     near = make_merchant(session, shop_name="Near Shop", pickup_lat=0.3140, pickup_lng=32.5815)
     far = make_merchant(session, shop_name="Far Shop", pickup_lat=0.4000, pickup_lng=32.7000)
     first = advance(session, book(session, near), rider, S.ASSIGNED, at=kla(f"{DAY1} 09:05"))

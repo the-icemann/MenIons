@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import eta, orders, parcels, shifts
-from app.bots import effects
+from app.bots import effects, terms
 from app.bots.common import box, choice_of, clear, ctx, go, is_reset, local_phone, short, step_of, text_of
 from app.clock import kampala_date
 from app.config import get_settings
@@ -22,7 +22,6 @@ from app.events import InboundEvent, MediaReceived
 from app.messaging import save_media
 from app.models import Bike, Conversation, Media, Merchant, Order, OrderStatus, Rider
 from app.orders import DropCodeRejected, InvalidTransition, TransitionConditionFailed
-from app.privacy import privacy_link
 
 S = OrderStatus
 # Photos of the parcel as the rider collects it: the record of what it was and its condition.
@@ -56,14 +55,7 @@ def _my_order(session: Session, rider: Rider, raw_id: str) -> Order | None:
 
 
 def privacy_notice(name: str) -> str:
-    return (
-        f"Welcome to Menions, {name}! 🛵\n\n"
-        "Before your first job: we keep your name, phone number, driving permit and ID, "
-        "and the photos you send of parcels. Shops and customers see your name and number while you "
-        "carry their parcel. On shift we also keep your shift times, photos of the bike you hand back, "
-        "and your location each time you open a check-in link (never in the background). "
-        "Details: " + privacy_link() + "\n\nTap *I agree* to start."
-    )
+    return terms.rider_first_job(name)
 
 
 def _shift_line(session: Session, rider: Rider) -> str:
@@ -127,7 +119,7 @@ def _no_jobs_reason(session: Session, rider: Rider, at) -> str:
             return f"🛵 Waiting for {bike} to be handed back. We'll message you when it's here."
         if not shifts.received(session, shift):
             return f"🛵 Check {bike} over first: tap *Bike is fine* or *Report a problem*."
-    elif not shifts.works_own_bike(rider):
+    else:
         return "🛵 Menions riders work on our bikes only, and you have none for this shift, so no jobs. Please call the office."
     if shifts.hands_full(session, rider):
         return (
@@ -742,9 +734,8 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
             if slot is not None:
                 arrival_prompt(session, conversation, rider, slot)
                 return
-            show_menu(session, conversation, rider, "👍 Thank you."
-                      + (" Go on shift to get job offers." if shifts.works_own_bike(rider)
-                         else " " + _next_shift_text(session, rider, event.received_at)))  # fmt: skip
+            show_menu(session, conversation, rider,
+                      "👍 Thank you. " + _next_shift_text(session, rider, event.received_at))  # fmt: skip
             return
         box(session).buttons(phone, privacy_notice(rider.name), [("r:agree", "I agree")])
         return
@@ -769,12 +760,7 @@ def handle_rider(session: Session, event: InboundEvent, conversation: Conversati
         if missed is not None:
             show_menu(session, conversation, rider, missed_text(session, missed, rider))
             return
-        if not shifts.works_own_bike(rider):
-            show_menu(session, conversation, rider, _next_shift_text(session, rider, at))
-            return
-        announce_start(session, rider, shifts.start_shift(session, rider, at, "button"), can_undo=False)
-        show_menu(session, conversation, rider, "Job offers will come here.")
-        _available(session, conversation, rider, at)
+        show_menu(session, conversation, rider, _next_shift_text(session, rider, at))
         return
     if choice == "r:off":
         _go_off(session, event, conversation, rider)

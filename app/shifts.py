@@ -3,17 +3,16 @@
 The working day (07:00-21:00 Kampala by default) splits at 14:00 into a day and an evening
 shift. A rostered rider has a bike and a rotation group: group A rides the day shift in the
 first fortnight from ROTATION_START and the evening shift in the next, group B the opposite.
-Riders without a group work "extra" shifts whenever they choose.
+A rider without a group has no bike of their own on the roster: they work only when the office
+puts them on someone's bike (/startshift PHONE BIKE: covering).
 
 Only a button starts a shift, never a plain message: "I'm at the office" for a rostered rider, from
 SHIFT_EARLY_MINUTES before the shift until the collection deadline (SHIFT_COLLECT_MINUTES after the
-start: 08:30 and 15:30; later only with /startshift), "Go on shift" for a rider on their own
-motorbike. Every start asks for a GPS check-in through a one-time link (app/checkin.py), which must
-be near the office for a company bike; more links follow during the shift.
+start: 08:30 and 15:30; later only with /startshift). Every start asks for a GPS check-in through a
+one-time link (app/checkin.py), which must be near the office; more links follow during the shift.
 
-Jobs go only to a rider on shift with something to ride: a company bike they have checked over and
-that isn't out for repair, or their own if own bikes are allowed (OWN_BIKES_ALLOWED, off for now)
-and the office allows it for this rider (Rider.own_bike): works_own_bike.
+Jobs go only to a rider on shift on a company bike they have checked over and that isn't out for
+repair. Menions riders work on Menions bikes only: no own motorbikes.
 
 Everything that happens is written to rider_events, the append-only activity trail.
 Nothing here commits or sends: messages are queued on the session's outbox.
@@ -234,8 +233,8 @@ def _collected(session: Session, rider: Rider, slot: Slot) -> bool:
 def already_worked(session: Session, rider: Rider, slot: Slot) -> bool:
     """The rider has done their shift for this day: they finished this slot's, or worked the other
     one (covering for someone, or their group changed). They aren't asked to come again, and only
-    the office can start another shift for them. Extra shifts on their own motorbike and starts
-    they cancelled don't count."""
+    the office can start another shift for them. Extra shifts (no bike) and starts they cancelled
+    don't count."""
     q = select(Shift.id).where(
         Shift.rider_id == rider.id,
         Shift.day == slot.day,
@@ -366,8 +365,8 @@ def start_shift(
 
 
 def convert_to_slot(session: Session, rider: Rider, at: datetime, *, force: bool = False) -> Started | None:
-    """A rostered rider on an extra shift (their own motorbike) who arrives for their slot: the
-    extra shift ends and the rostered one, with the company bike, starts."""
+    """A rostered rider on an extra shift (no bike: one left open from before) who arrives for their
+    slot: the extra shift ends and the rostered one, with the company bike, starts."""
     shift = open_shift(session, rider)
     if shift is None or shift.kind != EXTRA or rider.rotation_group is None:
         return None
@@ -504,7 +503,7 @@ def office_distance_m(lat: float, lng: float) -> int | None:
 
 def _at_office(session: Session, ci: CheckIn, shift: Shift | None) -> bool | None:
     """Was the check-in that starts a shift on a company bike made at the office? None when it
-    isn't compared: no office pin, their own motorbike, or a rider coming back to a shift that was
+    isn't compared: no office pin, a shift with no bike, or a rider coming back to a shift that was
     closed, who already has the bike."""
     if ci.purpose != "shift_start" or shift is None or not shift.bike_id:
         return None
@@ -563,17 +562,12 @@ def waiting_for_bike(session: Session, shift: Shift | None) -> bool:
     return logged(session, "bike_wait", rider, str(shift.id))
 
 
-def works_own_bike(rider: Rider) -> bool:
-    """May this rider work on their own motorbike? Only while own bikes are allowed at all."""
-    return get_settings().own_bikes_allowed and rider.own_bike
-
-
 def can_ride(session: Session, rider: Rider, shift: Shift | None) -> bool:
-    """Do they have something safe to ride: the shift's bike, checked over and not out for
-    repair, or their own motorbike if that's allowed?"""
+    """Do they have something safe to ride: the shift's company bike, checked over and not out
+    for repair? (Menions riders work on Menions bikes only.)"""
     if shift is not None and shift.bike_id:
         return received(session, shift) and session.get(Bike, shift.bike_id).repair_since is None
-    return works_own_bike(rider)
+    return False
 
 
 def hands_full(session: Session, rider: Rider) -> bool:

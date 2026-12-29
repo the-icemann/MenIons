@@ -135,6 +135,7 @@ def test_an_admin_refuses_a_delivery_just_outside(web, session, monkeypatch):  #
 def test_a_shop_outside_the_area_cannot_register(session):
     shop = phone()
     say(session, shop, "Hello")
+    tap(session, shop, "onb:terms")
     tap(session, shop, "onb:start")
     say(session, shop, "Mukono Threads")
     say(session, shop, "Akello Grace")

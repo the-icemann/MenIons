@@ -122,13 +122,12 @@
 <div class="panel scroll">
   {% if applications %}
   <table>
-    <thead><tr><th>Name</th><th>Phone</th><th>Plate</th><th>Lives in</th><th>Guarantor</th><th>Applied</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Phone</th><th>Lives in</th><th>Guarantor</th><th>Applied</th><th></th></tr></thead>
     <tbody>
     {% for a in applications %}
       <tr>
         <td><a href="/admin/applications/{{ a.id }}">{{ a.name }}</a></td>
         <td>{{ a.phone | phone }}</td>
-        <td>{{ a.plate or "company bike" }}</td>
         <td>{{ a.home_area or "-" }}</td>
         <td>{{ a.guarantor_name or "-" }}</td>
         <td class="small">{{ a.submitted_at | when }}</td>

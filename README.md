@@ -22,7 +22,7 @@ the customer of an open order, or anyone else.
 | Merchant | Menu (opens by itself once paid): book a delivery, my orders, cancel an order, my plan, buy or renew, tax details (optional TIN), help. The customer is picked from recent customers, shared as a contact card (📎 → Contact), or typed |
 | Customer | Shares the delivery location (that makes the order READY), adds directions, asks for status. Gets the 4-digit drop code and an arrival estimate (`app/eta.py`: straight-line distance, a road factor and boda speeds; a range, not live traffic) |
 | Rider | Accepts the privacy notice once; taps *I'm at the office* to start their shift (GPS check-in link, *Not working* to undo) or *I can't come*; confirms the bike they take and hands it back with photos and battery level; accepts job offers (first tap wins), sends a pickup photo, then a delivery photo and the customer's code; taps *I've arrived* at the customer's (GPS); or reports a failed delivery (after arriving) and taps *Parcel at office* once it's back |
-| Admin (`ADMIN_PHONES`) | Commands starting with `/`: approve hand payments, record EFRIS FDNs (`/fdn`, `/fiscal`), refunds, `/reconcile`, approve rider applications, bikes, the roster, `/shifts`, add riders (with permit, NIN and plate), assign, reschedule, cancel, unlock, suspend, data requests (`/mydata`, `/forget`). Send `/help` |
+| Admin (`ADMIN_PHONES`) | Commands starting with `/`: approve hand payments, record EFRIS FDNs (`/fdn`, `/fiscal`), refunds, `/reconcile`, approve rider applications, bikes, the roster, `/shifts`, add riders (with permit and NIN), assign, reschedule, cancel, unlock, suspend, data requests (`/mydata`, `/forget`). Send `/help` |
 
 **We only deliver.** The bots never ask about, collect or pass on money for the goods: payment
 is between the merchant and the customer. (The cash-on-delivery columns, cash handovers and payouts
@@ -156,11 +156,9 @@ every 2 hours, between jobs → a new location link; the office is told if it is
 - **The day** runs 07:00-21:00 (Kampala), split at 14:00 into a day and an evening shift. Each bike
   has a group A and a group B rider; A rides days for the first fortnight from `ROTATION_START`,
   then they swap every 14 days. Riders not on the roster get no shifts.
-- **Company bikes only, for now** (`OWN_BIKES_ALLOWED`, off): every rider works on one of our bikes,
-  which we can account for (handovers, bike photos, GPS check-ins, Spiro). Applicants aren't asked for
-  a plate, `/rider ownbike ... on` is refused, and a rider allowed an own bike before gets no jobs
-  until they're on the roster. With it on, the office can let a rider work on their own motorbike
-  (`/rider ownbike PHONE on`): they tap *Go on shift* whenever they work (an *extra* shift).
+- **Company bikes only:** every rider works on one of our bikes, which we can account for (handovers,
+  bike photos, GPS check-ins, Spiro's tracker). There are no own motorbikes: applicants aren't asked
+  for a plate and none is stored for a rider (a plate belongs to the bike, `bikes.plate`).
 - **Starting.** Only a button starts a shift, never a plain message. Rostered riders get a message an
   hour before (06:00 and 13:00). *I'm at the office* starts the shift, until the **collection
   deadline**: 08:30 for the day shift, 15:30 for the evening shift. Arriving after 07:00 / 14:00 is
@@ -229,8 +227,7 @@ every 2 hours, between jobs → a new location link; the office is told if it is
   `/bikes` (who has each bike), `/bike add CODE PLATE SPIRO-ID`, `/bike back CODE [battery%]`,
   `/roster` (today and the next swap), `/roster PHONE BIKE A|B`, `/roster PHONE off`,
   `/shifts [yesterday|DATE]` (hours, lateness, check-in, deliveries, bike handovers, no-shows),
-  `/checkin waive PHONE`, `/startshift PHONE [BIKE]`, `/endshift PHONE`, `/bike repair|fixed CODE`,
-  `/rider ownbike PHONE on|off`.
+  `/checkin waive PHONE`, `/startshift PHONE [BIKE]`, `/endshift PHONE`, `/bike repair|fixed CODE`.
 
 ### Spiro
 
@@ -309,16 +306,21 @@ pasted).
 
 ## Privacy
 
-- **Notice:** `GET /privacy` (from `app/templates/privacy.html`). Shops agree when they tap
-  *Agree & register*; riders tap *I agree* before their first job; customers get the link in the
+- **Notice:** `GET /privacy` (from `app/templates/privacy.html`), including the bikes' GPS trackers
+  (held by Spiro) and website sign-ups. Before anything is asked, shops (*Register my shop*) and
+  rider applicants (*Ride with us*) are shown the terms in full (`app/bots/terms.py`: how it works,
+  what we keep and why, who sees it, what we may do, what they agree to, retention, rights) and tap
+  *I agree*; an approved rider agrees again before their first shift; customers get the link in the
   first message about their parcel. `merchants.privacy_accepted_at` and `riders.privacy_accepted_at`
-  record when.
+  record when. Keep `app/bots/terms.py`, the notice and the website's terms in step.
+- **One copy:** approving a rider moves the permit, NIN, home area and guarantor from the
+  application to the rider record; the application keeps only who applied, the decision and the photos.
 - **Clean-up:** daily, the worker deletes customers' pins, directions, rider notes and parcel photos
   of orders closed more than `DATA_RETENTION_DAYS` (90) ago, and blanks stored raw messages, alert
   details and conversation state of the same age. Receipts and payment records are kept.
   Riders' exact check-in locations are rounded to about 1 km after `CHECKIN_EXACT_DAYS` (14), and
   turned-down rider applications (with their ID photos) are deleted after `DATA_RETENTION_DAYS`.
-- **Requests:** `/mydata PHONE` lists what we hold; `/forget PHONE` deletes it (refused while a
+- **Requests:** `/mydata PHONE` lists what we hold (website sign-ups included); `/forget PHONE` deletes it (refused while a
   delivery is in progress). Receipts are sealed and kept, as financial records.
 
 ## Testing with one phone
@@ -416,7 +418,6 @@ git-ignored.
 | `SHIFT_IDLE_HOURS` | Close a shift after this long without activity (default 2) |
 | `SHIFT_LAST_OFFER_MINUTES` | No new offers this close to the end of a rostered shift (default 30) |
 | `MAX_JOBS_PER_RIDER` | The most jobs a rider may hold at once (default 3) |
-| `OWN_BIKES_ALLOWED` | Let the office allow riders on their own motorbike (default false: company bikes only) |
 | `JOB_UNACCEPTED_MINUTES`, `JOB_PICKUP_MINUTES`, `JOB_DELIVERY_MINUTES` | When the office is told a job isn't moving (default 15, 45, 90; 0: never) |
 | `SHIFT_LOCATION_MINUTES` | During a shift, ask for the rider's location this often (default 120, 0: never) |
 | `OFFICE_LOCATION`, `OFFICE_RADIUS_M` | The office's pin as `latitude,longitude`, and how near riders must be to check in (default empty: not compared; 300 m) |

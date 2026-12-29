@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import billing, merchants, orders, payments, plans, service_area
-from app.bots import apply, effects, shop_id
+from app.bots import apply, effects, shop_id, terms
 from app.bots.common import (
     STATUS_LABELS,
     box,
@@ -46,7 +46,7 @@ from app.models import (
 from app.orders import InvalidTransition, TransitionConditionFailed
 from app.payments.base import GatewayError
 from app.phones import InvalidPhone, normalize_phone
-from app.privacy import discard_context_files, privacy_link
+from app.privacy import discard_context_files
 from app.signups import channel_note
 
 S = OrderStatus
@@ -97,6 +97,13 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         clear(conversation)
         out.text(phone, "No problem. Send *hi* any time you'd like to register your shop.")
         return
+    if choice == "onb:terms" or (choice == "onb:start" and step != "onb:terms" and not ctx(conversation).get("privacy_at")):
+        # Nobody registers without having been shown the terms (an old *Agree & register* button too).
+        discard_context_files(conversation)
+        clear(conversation)
+        go(conversation, "onb:terms")
+        _show_terms(out, phone)
+        return
     if choice in ("onb:start", "onb:restart"):
         agreed = ctx(conversation).get("privacy_at") or event.received_at.isoformat()
         discard_context_files(conversation)
@@ -111,17 +118,19 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         out.buttons(
             phone,
             "Hi 👋 Menions delivers parcels for shops in Kampala by boda, booked right here on WhatsApp.\n\n"
-            "Would you like to register your shop?\n\n"
-            f"By registering you agree to how we handle your details: {privacy_link()}\n\n"
+            "Would you like to register your shop? Tap *Register my shop*: we'll show you our terms first, "
+            "what we keep and why, before you give us anything.\n\n"
             "Looking for work as a rider? Tap *Ride with us*." + channel_note(),
-            [("onb:start", "Agree & register"), ("app:apply", "Ride with us"), ("onb:no", "Not now")],
+            [("onb:terms", "Register my shop"), ("app:apply", "Ride with us"), ("onb:no", "Not now")],
         )
         return
 
     if step == "onb:welcome":
         out.buttons(
-            phone, "Tap *Agree & register* to begin.", [("onb:start", "Agree & register"), ("onb:no", "Not now")]
+            phone, "Tap *Register my shop* to begin.", [("onb:terms", "Register my shop"), ("onb:no", "Not now")]
         )
+    elif step == "onb:terms":
+        out.buttons(phone, terms.SHOP_AGREE, SHOP_AGREE_BUTTONS)
     elif step == "onb:shop":
         if not 2 <= len(text) <= 80:
             out.text(phone, "Please type your shop's name.")
@@ -238,6 +247,16 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         effects.notify_admins(
             session, f"🆕 New shop registered: {merchant.shop_name} ({merchant.sells}), {local_phone(phone)}."
         )
+
+
+SHOP_AGREE_BUTTONS = [("onb:start", "I agree"), ("onb:no", "Not now")]
+
+
+def _show_terms(out, phone: str) -> None:
+    """The terms in full (app/bots/terms.py), then the *I agree* button."""
+    for part in terms.shop_terms_messages():
+        out.text(phone, part)
+    out.buttons(phone, terms.SHOP_AGREE, SHOP_AGREE_BUTTONS)
 
 
 SAMPLES_PROMPT = (

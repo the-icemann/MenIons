@@ -962,7 +962,8 @@ def application_page(request: Request, app_id: int, session: Session = Depends(g
     app = _application(session, app_id)
     photos = [(kind, label) for kind, label in rider_apps.PHOTO_KINDS.items() if (app.photos or {}).get(kind)]
     return _render(request, "application.html", {
-        "signed": signed, "nav": "approvals", "a": app, "photos": photos, "csrf": signed.session.csrf_token,
+        "signed": signed, "nav": "approvals", "a": app, "p": rider_apps.details_of(session, app), "photos": photos,
+        "csrf": signed.session.csrf_token,
     })  # fmt: skip
 
 
