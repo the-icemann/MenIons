@@ -469,6 +469,13 @@ def _decide(session, admin, action, phone, args, event):
     return f"Application from {application.name} turned down; they were told why."
 
 
+def _old_plate(word: str) -> bool:
+    """A plate in the old /rider add form: "-", "none" or a number plate. A plate has digits, a
+    name doesn't, so a name starting with U (Umaru) isn't taken for one."""
+    raw = riders.clean(word)
+    return raw in ("-", "NONE") or (bool(riders.PLATE.match(raw)) and any(c.isdigit() for c in raw))
+
+
 def cmd_rider(session, admin, args, event):
     _need(args, 2, RIDER_USAGE)
     action, phone = args[0].lower(), _phone(args[1])
@@ -476,7 +483,7 @@ def cmd_rider(session, admin, args, event):
         return _decide(session, admin, action, phone, args, event)
     rider = session.execute(select(Rider).where(Rider.phone == phone)).scalar_one_or_none()
     if action == "add":
-        if len(args) > 4 and args[4] == "-":  # the old form, with "-" for no plate of their own
+        if len(args) > 5 and _old_plate(args[4]):  # the old form, with a plate (or - / none) before the name
             args = args[:4] + args[5:]
         _need(args, 5, RIDER_ADD)
         permit, nin = (riders.clean(a) for a in args[2:4])

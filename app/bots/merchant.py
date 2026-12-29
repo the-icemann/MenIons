@@ -89,7 +89,7 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
     choice, text = choice_of(event), text_of(event)
     step = step_of(conversation, "onb:")
 
-    if step in ("", "onb:welcome") and apply.wants_to_apply(session, event, conversation):
+    if step in ("", "onb:welcome", "onb:terms") and apply.wants_to_apply(session, event, conversation):
         apply.handle(session, event, conversation)
         return
     if choice == "onb:no":
@@ -97,8 +97,14 @@ def handle_unknown(session: Session, event: InboundEvent, conversation: Conversa
         clear(conversation)
         out.text(phone, "No problem. Send *hi* any time you'd like to register your shop.")
         return
-    if choice == "onb:terms" or (choice == "onb:start" and step != "onb:terms" and not ctx(conversation).get("privacy_at")):
-        # Nobody registers without having been shown the terms (an old *Agree & register* button too).
+    agreed_before = bool(ctx(conversation).get("privacy_at"))
+    if (
+        choice == "onb:terms"
+        or (choice == "onb:start" and step != "onb:terms" and not agreed_before)
+        or (choice == "onb:restart" and not agreed_before)
+    ):
+        # Nobody registers without having been shown the terms and tapped *I agree* under them: not
+        # with an old *Agree & register* button, nor *Start again* on an old summary.
         discard_context_files(conversation)
         clear(conversation)
         go(conversation, "onb:terms")

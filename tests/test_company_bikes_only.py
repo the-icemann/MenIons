@@ -61,3 +61,13 @@ def test_a_rider_added_by_hand_has_no_plate_and_goes_on_the_roster(session):
     old_form = phone()  # with "-" where the plate went: still understood
     say(session, ADMIN, f"/rider add {old_form} DL1234568 CM90001234ABCE - Okello P")
     assert session.query(Rider).filter_by(phone=old_form).one().name == "Okello P"
+
+
+def test_the_old_add_form_with_a_plate_or_none_is_understood(session):
+    for token, name in (("none", "Musa K"), ("UFA123B", "Okello P"), ("-", "Akello G")):
+        who = phone()
+        say(session, ADMIN, f"/rider add {who} DL1234567 CM90001234ABCD {token} {name}")
+        assert session.query(Rider).filter_by(phone=who).one().name == name
+    umaru = phone()  # a name starting with U is not a plate
+    say(session, ADMIN, f"/rider add {umaru} DL1234567 CM90001234ABCD Umaru Musa")
+    assert session.query(Rider).filter_by(phone=umaru).one().name == "Umaru Musa"

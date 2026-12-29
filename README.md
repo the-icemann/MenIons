@@ -310,7 +310,7 @@ pasted).
   (held by Spiro) and website sign-ups. Before anything is asked, shops (*Register my shop*) and
   rider applicants (*Ride with us*) are shown the terms in full (`app/bots/terms.py`: how it works,
   what we keep and why, who sees it, what we may do, what they agree to, retention, rights) and tap
-  *I agree*; an approved rider agrees again before their first shift; customers get the link in the
+  *I agree*; a rider the office adds with `/rider add` agrees before their first shift (an applicant already agreed when applying); customers get the link in the
   first message about their parcel. `merchants.privacy_accepted_at` and `riders.privacy_accepted_at`
   record when. Keep `app/bots/terms.py`, the notice and the website's terms in step.
 - **One copy:** approving a rider moves the permit, NIN, home area and guarantor from the

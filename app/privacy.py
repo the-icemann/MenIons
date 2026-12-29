@@ -57,12 +57,15 @@ def terms_link() -> str:
     return get_settings().terms_url
 
 
-def checkin_every() -> str:
-    """How often a rider on shift is sent a check-in link, in words ("2 hours")."""
+def checkin_when() -> str:
+    """When a rider on shift is sent a check-in link, in words: "when a shift starts and about
+    every 2 hours during it", or only at the start when SHIFT_LOCATION_MINUTES=0 turns the
+    during-shift links off."""
     minutes = get_settings().shift_location_minutes
-    if minutes % 60:
-        return f"{minutes} minutes"
-    return "hour" if minutes == 60 else f"{minutes // 60} hours"
+    if minutes <= 0:
+        return "when a shift starts"
+    every = f"{minutes} minutes" if minutes % 60 else ("hour" if minutes == 60 else f"{minutes // 60} hours")
+    return f"when a shift starts and about every {every} during it"
 
 
 # --- The notice --------------------------------------------------------------------------
@@ -73,6 +76,8 @@ _templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 @router.get("/privacy", response_class=HTMLResponse)
 def privacy_notice(request: Request):
+    from app.merchants import MAX_SAMPLE_PHOTOS  # here: app.merchants imports the bots, which import this
+
     settings = get_settings()
     return _templates.TemplateResponse(
         request,
@@ -86,7 +91,8 @@ def privacy_notice(request: Request):
             "contact": settings.privacy_contact or settings.company_phone,
             "retention_days": settings.data_retention_days,
             "checkin_exact_days": settings.checkin_exact_days,
-            "checkin_every": checkin_every(),
+            "checkin_when": checkin_when(),
+            "max_sample_photos": MAX_SAMPLE_PHOTOS,
             "terms_url": settings.terms_url,
             "updated": PRIVACY_UPDATED,
         },

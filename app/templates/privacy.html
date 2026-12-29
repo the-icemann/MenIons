@@ -34,7 +34,7 @@ they agree and give us anything{% if terms_url %}; our <a href="{{ terms_url }}"
 <table>
   <tr><th scope="col">Who</th><th scope="col">What</th><th scope="col">Why</th></tr>
   <tr><td>Shops</td><td>Shop name, owner's name, phone number, what you sell, about how many deliveries you send a day,
-      pickup location and directions, 1 to 3 photos of what you sell, your TIN if you give it, plan payments; the name,
+      pickup location and directions, 1 to {{ max_sample_photos }} photos of what you sell, your TIN if you give it, plan payments; the name,
       ID number and a photo of the ID of the shop's owner or the person who represents them</td><td>To run your
       account, send riders to you, recommend a plan, take plan payments and issue tax receipts; the product photos, to
       check what you sell before your shop goes live; the ID, to know who is behind each shop, seen only by our office
@@ -49,7 +49,7 @@ they agree and give us anything{% if terms_url %}; our <a href="{{ terms_url }}"
       identity, and to reach the rider if one of our bikes isn't returned</td></tr>
   <tr><td>Riders on shift</td><td>When your shifts start and end, when you arrive, the jobs you take, the bike you ride, photos of
       the bike and its battery level at each handover, and your phone's location <strong>each time you open a check-in
-      link</strong>, which we send when a shift starts and about every {{ checkin_every }} during it (never in the
+      link</strong>, which we send {{ checkin_when }} (never in the
       background)</td><td>To run the roster, know who has which bike, show deliveries were made, check riders are
       where they say they are, and review each rider's work</td></tr>
   <tr><td>Our bikes</td><td>Each bike has a GPS tracker, from Spiro, who supply the bikes. It records where the bike is
